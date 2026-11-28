@@ -1,7 +1,10 @@
 /* The trip planner's service worker. It makes the site installable and shows notifications.
    It does not cache or intercept anything: the page always loads fresh from the network. */
+/* Bump this on every release: a changed worker file is what makes installed copies pick up the new build. */
+const VERSION = 'v6.0.0-inputs'
 self.addEventListener('install', () => { self.skipWaiting() })
-self.addEventListener('activate', e => { e.waitUntil(self.clients.claim()) })
+/* Nothing is cached on purpose. If an older worker ever left a cache behind, clear it so no stale page can be served. */
+self.addEventListener('activate', e => { e.waitUntil((async () => { try { for (const k of await caches.keys()) await caches.delete(k) } catch { /* no caches here */ } await self.clients.claim(); return VERSION })()) })
 
 /* A push is one short digest: { title, body, open, tag }. `open` names the trip by its public channel, never by its key. */
 self.addEventListener('push', e => {

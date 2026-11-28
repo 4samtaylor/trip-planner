@@ -801,7 +801,93 @@ def push(b, w):
     finish(pg, f'pwa-{tag}')
 
 
-SCENARIOS = [invite, catchup, flood, home, wizard, wizard_reduced, many, push]
+
+# ---------------------------------------------------------------- v6 input fix: airport and date fields on an iPhone
+PROBE = """window.__AE = []; window.addEventListener('click', () => { const a = document.activeElement; window.__AE.push({ tag: a ? a.tagName : '', label: a ? a.getAttribute('aria-label') : '', inSheet: !!(a && a.closest('[data-search-sheet]')) }) })"""
+
+
+def overlaps(pg, sel_a, sel_b):
+    return pg.evaluate("""([a, b]) => { const A = document.querySelector(a).getBoundingClientRect(); return [...document.querySelectorAll(b)].filter(e => !document.querySelector(a).contains(e) && !e.contains(document.querySelector(a))).map(e => e.getBoundingClientRect()).filter(B => B.width > 0 && B.height > 0 && A.left < B.right && A.right > B.left && A.top < B.bottom && A.bottom > B.top).length }""", [sel_a, sel_b])
+
+
+def inputs(b, w):
+    tag = str(w)
+    print(f'\n== airport and date inputs at {w}px ==')
+    reset(seed())
+    if w < 700:
+        ctx_ua = IPHONE
+        pg = v4._open(b, w, hash_='#map', ua=ctx_ua, init=[PROBE])
+        pg.wait_for_selector('.fbar button.fcell[aria-label^="From"]')
+        # the tap itself must leave focus in the sheet's field: that is what makes iOS raise the keyboard
+        pg.locator('.fbar button.fcell[aria-label^="From"]').tap()
+        ae = pg.evaluate('window.__AE')
+        check(len(ae) == 1 and ae[0]['tag'] == 'INPUT' and ae[0]['inSheet'] and ae[0]['label'] == 'From', f'iPhone: focus is in the sheet’s field within the tap’s own click task: {ae}')
+        box = pg.locator('[data-search-sheet]').bounding_box()
+        check(box['x'] == 0 and box['y'] == 0 and box['width'] == w and abs(box['height'] - pg.viewport_size['height']) <= 1, 'the search is a full-screen sheet')
+        f = pg.locator('.ssheet-in')
+        check(f.evaluate('e => parseFloat(getComputedStyle(e).fontSize)') >= 16 and f.get_attribute('inputmode') == 'search' and f.get_attribute('enterkeyhint') == 'search' and f.get_attribute('autocapitalize') == 'none' and f.get_attribute('autocomplete') == 'off',
+              'the field is 16px or more (no iOS zoom) with search keyboard hints')
+        check(pg.locator('.ssheet-hint').inner_text() == 'City, airport code or country' and overlaps(pg, '.ssheet-in', '.ssheet-hint, .ssheet-list, .af-pop, .af-hint') == 0 and pg.locator('.af-pop').count() == 0, 'one hint line in normal flow under the field; no popup, nothing over the field')
+        shot(pg, f'input-airport-empty-{tag}')
+        pg.keyboard.type('san fr', delay=10); pg.wait_for_timeout(200)
+        check(pg.locator('.ssheet-list .af-row').count() >= 1 and overlaps(pg, '.ssheet-in', '.af-row') == 0 and pg.evaluate("document.activeElement.classList.contains('ssheet-in')"), 'results are a plain list below the field, and focus stays in it while typing')
+        shot(pg, f'input-airport-results-{tag}')
+        row = pg.locator('.af-row', has=pg.locator('em', has_text='SFO'))
+        row.dispatch_event('pointerdown'); 
+        check(pg.evaluate("document.activeElement.classList.contains('ssheet-in')"), 'pressing a row does not blur the field before the tap lands')
+        row.tap(); pg.wait_for_timeout(300)
+        check(pg.locator('[data-search-sheet]').count() == 0 and docs()['people/' + SAM].get('homeAirport') == 'SFO' and pg.evaluate("document.activeElement.getAttribute('aria-label') || ''").startswith('From'), 'choosing closes the sheet, saves, and returns focus to the cell')
+        pg.evaluate('window.__AE = []')
+        pg.locator('.fbar button.fcell[aria-label^="To"]').tap(); pg.keyboard.type('Japan', delay=10); pg.wait_for_timeout(250)
+        check(pg.locator('.af-head').inner_text().upper() == 'AIRPORTS IN JAPAN' and pg.locator('.ssheet-list .af-row').count() >= 6, 'a country lists its airports in the sheet')
+        pg.locator('.ssheet-top .icon-btn[aria-label="Back"]').tap(); pg.wait_for_timeout(200)
+        check(pg.locator('[data-search-sheet]').count() == 0, 'Back closes the sheet without choosing')
+        pg.locator('.fbar button.fcell[aria-label^="To"]').tap(); pg.keyboard.type('HND', delay=10); pg.wait_for_timeout(200); pg.locator('.af-row').first.tap(); pg.wait_for_timeout(300)
+        # dates: a full-screen calendar, two taps
+        pg.locator('.fbar .dc button.fcell').tap(); pg.wait_for_selector('[data-cal-sheet]')
+        cb = pg.locator('[data-cal-sheet]').bounding_box()
+        check(cb['x'] == 0 and cb['y'] == 0 and cb['width'] == w and abs(cb['height'] - pg.viewport_size['height']) <= 1 and pg.locator('.cal-pop').count() == 0, 'dates open a full-screen calendar sheet, not a popover')
+        check(pg.locator('[data-cal-sheet] .ssheet-hint').inner_text() == 'Tap the day you leave, then the day you’re back.' and pg.locator('[data-cal-sheet] .cal-m').count() == 18 and pg.locator('[data-cal-sheet] .cal-nav').count() == 0, 'a hint line in flow and eighteen scrolling months, no arrows')
+        check(pg.evaluate("document.activeElement.tagName") != 'INPUT', 'no keyboard is asked for')
+        done = pg.locator('[data-cal-sheet] .cal-f .btn.pri').bounding_box()
+        check(done['y'] > pg.viewport_size['height'] * 0.8 and done['height'] >= 44, 'Done sits in the thumb zone')
+        shot(pg, f'input-calendar-{tag}')
+        pg.locator('.cal-d[data-d="2027-04-06"]').tap(); pg.wait_for_timeout(120)
+        check('Now pick the day you fly home' in pg.locator('.cal-say').inner_text(), 'first tap sets the day you leave')
+        pg.locator('.cal-d[data-d="2027-04-16"]').tap(); pg.wait_for_timeout(300)
+        d = docs()['trip/main']
+        check(d.get('start') == '2027-04-06' and d.get('end') == '2027-04-16' and '10 nights' in pg.locator('.cal-say').inner_text(), 'second tap sets the range and saves it: ' + pg.locator('.cal-say').inner_text())
+        shot(pg, f'input-calendar-range-{tag}')
+        pg.locator('[data-cal-sheet] .cal-f .btn.pri').tap(); pg.wait_for_timeout(250)
+        check(pg.locator('[data-cal-sheet]').count() == 0 and 'Apr 6' in pg.locator('.fsum, .fbar').first.inner_text(), 'Done closes it and the bar shows the dates')
+        # the guide's "Set airports" hands focus over without a timeout gap
+        reset(seed()); pg.reload(); pg.wait_for_selector('.guide'); pg.evaluate('window.__AE = []')
+        if pg.locator('.guide.open').count() == 0:
+            pg.locator('.guide-bar').tap()
+        pg.locator('.guide .g-actions .btn', has_text='Set airports').tap()
+        ae = pg.evaluate('window.__AE')
+        check(ae and ae[-1]['tag'] == 'INPUT', f'opened from the guide: the tap puts focus in a field at once, so the keyboard is already up: {ae[-1] if ae else None}')
+        pg.wait_for_selector('[data-search-sheet]'); pg.wait_for_timeout(200)
+        check(pg.evaluate("document.activeElement.classList.contains('ssheet-in')"), 'and focus then moves into the sheet’s field')
+        finish(pg, f'inputs-{tag}')
+        return
+    pg = v4._open(b, w, hash_='#map', init=[PROBE])
+    pg.wait_for_selector('.fbar button.fcell[aria-label^="From"]')
+    tap(pg, '.ftog input'); pg.wait_for_selector('.fbar-wrap button.fcell[aria-label^="Fly home from"]')
+    pg.click('.fbar button.fcell[aria-label^="From"]')
+    ae = pg.evaluate('window.__AE')
+    check(ae[-1]['tag'] == 'INPUT' and ae[-1]['label'] == 'From' and pg.locator('[data-search-sheet]').count() == 0, 'desktop: focus is in the field within the click, and the popover is kept')
+    pg.keyboard.type('san', delay=10); pg.wait_for_timeout(200)
+    check(pg.locator('.af-pop .af-row').count() >= 1 and overlaps(pg, '.af-pop', '.fcell') == 0, 'the popover covers no other field (it moves below the "Fly home from" row)')
+    shot(pg, f'input-airport-popover-{tag}')
+    pg.keyboard.press('Escape')
+    pg.click('.fbar .dc button.fcell'); pg.wait_for_selector('.cal-pop')
+    check(pg.locator('.cal-m').count() == 2 and overlaps(pg, '.cal-pop', '.fcell') == 0 and pg.locator('[data-cal-sheet]').count() == 0, 'the calendar popover covers no field either')
+    shot(pg, f'input-calendar-popover-{tag}')
+    finish(pg, f'inputs-{tag}')
+
+
+SCENARIOS = [inputs, invite, catchup, flood, home, wizard, wizard_reduced, many, push]
 
 if __name__ == '__main__':
     start_server()

@@ -564,3 +564,22 @@ Motion is short and physical: things press in, slide, and settle. Celebrations a
   :root:has(.fullscr) .toasts,:root:has(.sheet-wrap) .toasts,:root:has(.gate) .toasts{bottom:auto!important;top:calc(10px + env(safe-area-inset-top))}
 }
 @media (max-width:640px){.pushcard{grid-template-columns:minmax(0,1fr);padding:12px 14px 10px;gap:6px}.pushcard .push-ic{display:none}.push-a{grid-column:1}.push-t b{font-size:15px}}
+
+/* ---------- v6 input fix: searching and picking dates on a phone ---------- */
+.ssheet,.csheet{position:fixed;left:0;right:0;top:0;height:100dvh;z-index:120;background:var(--bg);display:flex;flex-direction:column;animation:fade .12s ease-out}
+.ssheet-top{display:flex;align-items:center;gap:4px;padding:calc(8px + env(safe-area-inset-top)) 8px 8px;border-bottom:1px solid var(--line);flex:none}
+.ssheet-top .icon-btn{width:44px;height:44px}
+.ssheet-in{flex:1;min-width:0;border:0!important;background:none;font-size:18px!important;min-height:44px;padding:0 4px;outline:none}
+.ssheet-hint{flex:none;font-size:13.500px;color:var(--muted);padding:10px 16px 6px}
+.ssheet-list{flex:1;overflow:auto;padding:0 6px calc(12px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.ssheet-list .af-row{min-height:56px}
+.ssheet-list .af-hint{padding:10px}
+.csheet-t{font:700 17px "Zen Kaku Gothic New",sans-serif;padding-left:4px}
+.csheet .cal.scroll{flex:1;min-height:0;display:flex;flex-direction:column;gap:0}
+.cal.scroll .cal-months{flex:1;overflow:auto;display:grid;gap:18px;justify-content:center;padding:6px 0 18px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.cal.scroll .cal-g{grid-template-columns:repeat(7,min(46px,13vw))}
+.cal.scroll .cal-d{height:min(46px,13vw);font-size:16px}
+.cal.scroll .cal-t{position:sticky;top:0;background:var(--bg);z-index:1;text-align:left;padding-left:8px}
+.cal.scroll .cal-f{flex:none;padding:10px 16px calc(12px + env(safe-area-inset-bottom));background:var(--bg)}
+.cal.scroll .cal-f .btn.pri{min-height:48px;padding:0 26px;font-size:16px;border-radius:14px}
+.fcell.editing input{font-size:16px}

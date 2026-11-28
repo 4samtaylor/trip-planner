@@ -169,6 +169,9 @@ function StepBody({ step, advance }: { step: Step; advance: () => void }) {
 type P = { advance: () => void }
 /* Bring the flight bar into view and open one of its fields. */
 function askBar(s: Store, what: 'dates' | 'from') {
+  /* This runs inside the tap. Putting focus in a stand-in field now is what lets a phone keep its keyboard up when the
+     real airport field takes over a moment later. */
+  if (what === 'from') try { (document.getElementById('kbd-warm') as HTMLInputElement | null)?.focus({ preventScroll: true }) } catch { /* fine */ }
   if (s.view.name !== 'trip') s.go({ name: 'trip' })
   try { if (matchMedia('(max-width: 899px)').matches) s.setGuideOpen(false) } catch { /* fine */ }
   setTimeout(() => { try { document.getElementById('flightbar')?.scrollIntoView({ block: 'start', behavior: 'smooth' }) } catch { /* fine */ } s.setBarAsk(what) }, 60)

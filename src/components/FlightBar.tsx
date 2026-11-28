@@ -1,7 +1,10 @@
 /* Dates and flights, first thing on the trip. Reads like a flight search: from, to, dates, travelers.
    The search itself opens on Google Flights in a new tab with everything filled in. */
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDays, Check, ChevronLeft, ChevronRight, ExternalLink, Minus, Plane, PlaneLanding, PlaneTakeoff, Plus, Users, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { createPortal } from 'react-dom'
+import { SearchSheet, isPhone, useVisualHeight } from './SearchSheet'
+import { ArrowLeft, CalendarDays, Check, ChevronLeft, ChevronRight, ExternalLink, Minus, Plane, PlaneLanding, PlaneTakeoff, Plus, Users, X } from 'lucide-react'
 import { useStore } from '../store'
 import { searchAirports } from '../lib/airports'
 import type { Airport } from '../lib/airports'
@@ -10,54 +13,91 @@ import { flightForLeg, googleFlightsUrl, googleLegUrl, kayakUrl, okLeg, shapeOf,
 import type { Leg } from '../lib/types'
 
 /* ---------- airport type-ahead ---------- */
+/* A desktop popover opens under its own field. If that would land on top of another field (the row below, say),
+   it moves further down until it covers none of them. */
+function useClearOfFields(pop: React.RefObject<HTMLElement | null>, open: boolean, own: React.RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const el = pop.current
+    if (!open || !el) return
+    el.style.marginTop = ''
+    for (let i = 0; i < 4; i++) {
+      const r = el.getBoundingClientRect()
+      const hit = [...document.querySelectorAll<HTMLElement>('.fcell')].filter(c => !own.current?.contains(c)).map(c => c.getBoundingClientRect())
+        .filter(c => c.width > 0 && c.left < r.right && c.right > r.left && c.top < r.bottom && c.bottom > r.top)
+      if (!hit.length) break
+      el.style.marginTop = (parseFloat(el.style.marginTop || '0') + Math.max(...hit.map(c => c.bottom)) - r.top + 8) + 'px'
+    }
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 export function AirportField({ label, value, onPick, icon, placeholder, autoOpen }: { label: string; value: string; onPick: (code: string) => void; icon?: 'from' | 'to'; placeholder?: string; autoOpen?: boolean }) {
   const s = useStore()
   const [open, setOpen] = useState(false)
+  const [phone, setPhone] = useState(false)
   const [q, setQ] = useState('')
   const [hi, setHi] = useState(0)
-  const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null), pop = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null)
   const cur = s.airport(value)
-  const results = useMemo(() => searchAirports(s.airports, q, 8), [s.airports, q])
+  const results = useMemo(() => searchAirports(s.airports, q, phone ? 12 : 8), [s.airports, q, phone])
   const country = results.length > 1 && results.every(a => a.country === results[0].country) && q.trim().length >= 4 && results[0].countryName.toLowerCase().startsWith(q.trim().toLowerCase()) ? results[0].countryName : ''
   useEffect(() => { setHi(0) }, [q])
-  useEffect(() => { if (autoOpen) { setOpen(true); setTimeout(() => input.current?.focus(), 30) } }, [autoOpen])
+  /* Opened from a tap: the field is put in the page and focused in the same tick, so a phone raises its keyboard.
+     A timeout or an effect here would give iOS a caret and no keyboard. */
+  const openNow = () => {
+    flushSync(() => { setPhone(isPhone()); setOpen(true) })
+    input.current?.focus()
+  }
+  /* Opened by the guide rather than by a tap on this field: the guide's own tap has already put focus in a
+     stand-in field (see askBar), and focus moves from there to here, which keeps the keyboard up. */
+  useEffect(() => { if (autoOpen && !open) { setPhone(isPhone()); setOpen(true) } }, [autoOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open && autoOpen && document.activeElement !== input.current) input.current?.focus() }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  const close = (refocus = true) => { setOpen(false); setQ(''); if (refocus) setTimeout(() => { try { trigger.current?.focus({ preventScroll: true }) } catch { /* gone */ } }, 0) }
   useEffect(() => {
-    if (!open) return
-    const out = (e: Event) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false) }
+    if (!open || phone) return
+    const out = (e: Event) => { if (box.current && !box.current.contains(e.target as Node)) close(false) }
     document.addEventListener('pointerdown', out)
     return () => document.removeEventListener('pointerdown', out)
-  }, [open])
-  const pick = (a: Airport) => { onPick(a.code); setOpen(false); setQ('') }
+  }, [open, phone]) // eslint-disable-line react-hooks/exhaustive-deps
+  useClearOfFields(pop, open && !phone, box)
+  const pick = (a: Airport) => { onPick(a.code); close() }
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') close()
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(results.length - 1, h + 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(0, h - 1)) }
+    else if (e.key === 'Enter' && results[hi]) { e.preventDefault(); pick(results[hi]) }
+  }
   const Icon = icon === 'to' ? PlaneLanding : PlaneTakeoff
+  const listId = 'af-' + label.replace(/\W/g, '')
+  const HINT = 'City, airport code or country'
+  const rows = q.trim().length < 2 ? (phone ? null : <p className="af-hint">Type a city, an airport code, or a country like “Japan”.</p>)
+    : !results.length ? <p className="af-hint">{s.airports.length ? 'No airports match that.' : 'Loading airports…'}</p>
+    : <>
+      {country && <p className="af-head">Airports in {country}</p>}
+      {results.map((a, i) => <button key={a.code} type="button" role="option" aria-selected={i === hi} className={'af-row' + (i === hi ? ' hi' : '')} onMouseEnter={() => setHi(i)} onPointerDown={e => e.preventDefault()} onClick={() => pick(a)}>
+        <Plane size={15} aria-hidden />
+        <span><b>{a.city}</b><small>{a.name}{country ? '' : ' · ' + a.countryName}</small></span>
+        <em>{a.code}</em>
+      </button>)}
+    </>
+  const cell = <button ref={trigger} type="button" className="fcell" disabled={!s.canEdit} onClick={openNow} aria-label={label + (cur ? ': ' + cur.city + ', ' + cur.code : value ? ': ' + value : ', not set')}>
+    <Icon size={18} aria-hidden />
+    <span className="fcell-t"><small>{label}</small>{cur ? <b className="ap"><span>{cur.city}</span><em>{cur.code}</em></b> : value ? <b>{value}</b> : <span className="ph">{placeholder || 'City or airport'}</span>}</span>
+  </button>
+  /* Phone: the cell stays where it is and a full-screen sheet does the searching. */
+  if (phone && open) return <div className="af" ref={box}>
+    {cell}
+    <SearchSheet label={label} hint={HINT} value={q} onChange={setQ} onClose={() => close()} onKeyDown={keys} inputRef={input} placeholder={label} listId={listId}>{rows}</SearchSheet>
+  </div>
   return <div className={'af' + (open ? ' open' : '')} ref={box}>
-    {!open ? <button type="button" className="fcell" disabled={!s.canEdit} onClick={() => { setOpen(true); setTimeout(() => input.current?.focus(), 30) }} aria-label={label + (cur ? ': ' + cur.city + ', ' + cur.code : value ? ': ' + value : ', not set')}>
-      <Icon size={18} aria-hidden />
-      <span className="fcell-t"><small>{label}</small>{cur ? <b className="ap"><span>{cur.city}</span><em>{cur.code}</em></b> : value ? <b>{value}</b> : <span className="ph">{placeholder || 'City or airport'}</span>}</span>
-    </button>
+    {!open ? cell
       : <div className="fcell editing">
         <Icon size={18} aria-hidden />
         <span className="fcell-t"><small>{label}</small>
-          <input ref={input} value={q} onChange={e => setQ(e.target.value)} placeholder="City, airport or country" aria-label={label} role="combobox" aria-expanded={results.length > 0} aria-controls={'af-' + label.replace(/\W/g, '')} autoComplete="off" spellCheck={false}
-            onKeyDown={e => {
-              if (e.key === 'Escape') { setOpen(false); setQ('') }
-              else if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(results.length - 1, h + 1)) }
-              else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(0, h - 1)) }
-              else if (e.key === 'Enter' && results[hi]) { e.preventDefault(); pick(results[hi]) }
-            }} />
+          <input ref={input} value={q} onChange={e => setQ(e.target.value)} placeholder="City, airport or country" aria-label={label} role="combobox" aria-expanded={results.length > 0} aria-controls={listId}
+            inputMode="search" enterKeyHint="search" autoComplete="off" autoCapitalize="none" spellCheck={false} onKeyDown={keys} />
         </span>
       </div>}
-    {open && <div className="af-pop" id={'af-' + label.replace(/\W/g, '')} role="listbox">
-      {q.trim().length < 2 ? <p className="af-hint">Type a city, an airport code, or a country like “Japan”.</p>
-        : !results.length ? <p className="af-hint">{s.airports.length ? 'No airports match that.' : 'Loading airports…'}</p>
-        : <>
-          {country && <p className="af-head">Airports in {country}</p>}
-          {results.map((a, i) => <button key={a.code} type="button" role="option" aria-selected={i === hi} className={'af-row' + (i === hi ? ' hi' : '')} onMouseEnter={() => setHi(i)} onClick={() => pick(a)}>
-            <Plane size={15} aria-hidden />
-            <span><b>{a.city}</b><small>{a.name}{country ? '' : ' · ' + a.countryName}</small></span>
-            <em>{a.code}</em>
-          </button>)}
-        </>}
-    </div>}
+    {open && <div className="af-pop" id={listId} role="listbox" ref={pop}>{rows}</div>}
   </div>
 }
 
@@ -70,13 +110,18 @@ function monthCells(y: number, m: number): (string | null)[] {
   for (let d = 1; d <= n; d++) out.push(ymd(new Date(Date.UTC(y, m, d, 12))))
   return out
 }
-export function Calendar({ a, b, single, onChange, onClose, onNone }: { a: string; b: string; single?: boolean; onChange: (a: string, b: string) => void; onClose: () => void; onNone?: () => void }) {
+export function Calendar({ a, b, single, onChange, onClose, onNone, scroll }: { a: string; b: string; single?: boolean; onChange: (a: string, b: string) => void; onClose: () => void; onNone?: () => void; scroll?: boolean }) {
   const base = parseYmd(a) || addDays(today(), 30)
   const [ym, setYm] = useState(() => [base.getUTCFullYear(), base.getUTCMonth()] as [number, number])
   const [from, setFrom] = useState(a), [to, setTo] = useState(b), [hover, setHover] = useState('')
   const min = ymd(today())
   const two = (() => { try { return matchMedia('(min-width: 700px)').matches } catch { return true } })()
-  const months = [ym, ...(two ? [[ym[1] === 11 ? ym[0] + 1 : ym[0], (ym[1] + 1) % 12] as [number, number]] : [])]
+  /* On a phone the months simply scroll: this one and the next seventeen. No arrows to find. */
+  const t0 = today()
+  const months: [number, number][] = scroll ? Array.from({ length: 18 }, (_, i) => { const x = new Date(Date.UTC(t0.getUTCFullYear(), t0.getUTCMonth() + i, 1)); return [x.getUTCFullYear(), x.getUTCMonth()] as [number, number] })
+    : [ym, ...(two ? [[ym[1] === 11 ? ym[0] + 1 : ym[0], (ym[1] + 1) % 12] as [number, number]] : [])]
+  const grid = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { if (scroll) try { grid.current?.querySelector('[data-ym="' + ym[0] + '-' + ym[1] + '"]')?.scrollIntoView({ block: 'start' }) } catch { /* fine */ } }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const shift = (d: number) => setYm(([y, m]) => { const x = new Date(Date.UTC(y, m + d, 1)); return [x.getUTCFullYear(), x.getUTCMonth()] })
   const tap = (d: string) => {
     if (single) { setFrom(d); onChange(d, ''); onClose(); return }
@@ -85,13 +130,13 @@ export function Calendar({ a, b, single, onChange, onClose, onNone }: { a: strin
   }
   const end = to || (from && hover > from ? hover : '')
   const nights = from && to ? Math.round((+parseYmd(to)! - +parseYmd(from)!) / 864e5) : 0
-  return <div className="cal" role="dialog" aria-label={single ? 'Choose a date' : 'Choose your dates'}>
-    <div className="cal-nav">
+  return <div className={'cal' + (scroll ? ' scroll' : '')} role={scroll ? undefined : 'dialog'} aria-label={single ? 'Choose a date' : 'Choose your dates'}>
+    {!scroll && <div className="cal-nav">
       <button type="button" className="icon-btn" aria-label="Earlier months" onClick={() => shift(-1)}><ChevronLeft size={18} /></button>
       <button type="button" className="icon-btn" aria-label="Later months" onClick={() => shift(1)}><ChevronRight size={18} /></button>
-    </div>
-    <div className="cal-months">
-      {months.map(([y, m]) => <div className="cal-m" key={y + '-' + m}>
+    </div>}
+    <div className="cal-months" ref={grid}>
+      {months.map(([y, m]) => <div className="cal-m" key={y + '-' + m} data-ym={y + '-' + m}>
         <p className="cal-t">{MONTH(new Date(Date.UTC(y, m, 1, 12)))}</p>
         <div className="cal-g" role="grid">
           {DOW.map((d, i) => <span key={i} className="cal-dow" aria-hidden>{d}</span>)}
@@ -112,22 +157,33 @@ export function Calendar({ a, b, single, onChange, onClose, onNone }: { a: strin
 function DateCell({ a, b, single, label, onChange, onNone, ask }: { a: string; b: string; single?: boolean; label: string; onChange: (a: string, b: string) => void; onNone?: () => void; ask?: boolean }) {
   const s = useStore()
   const [open, setOpen] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (ask) setOpen(true) }, [ask])
+  const [phone, setPhone] = useState(false)
+  const box = useRef<HTMLDivElement>(null), pop = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null)
+  const show = (on: boolean) => { setPhone(isPhone()); setOpen(on); if (!on) setTimeout(() => { try { trigger.current?.focus({ preventScroll: true }) } catch { /* gone */ } }, 0) }
+  useEffect(() => { if (ask) { setPhone(isPhone()); setOpen(true) } }, [ask])
   useEffect(() => {
     if (!open) return
-    const out = (e: Event) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false) }
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const out = (e: Event) => { const t = e.target as Node; if (box.current && !box.current.contains(t) && !sheet.current?.contains(t)) setOpen(false) }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') show(false) }
     document.addEventListener('pointerdown', out); document.addEventListener('keydown', key)
     return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key) }
-  }, [open])
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  useClearOfFields(pop, open && !phone, box)
+  useVisualHeight(sheet)
+  useEffect(() => { if (!(open && phone)) return; const prev = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = prev } }, [open, phone])
   const da = parseYmd(a), db = parseYmd(b)
   return <div className={'dc' + (open ? ' open' : '')} ref={box}>
-    <button type="button" className="fcell" disabled={!s.canEdit} aria-expanded={open} aria-label={label + ': ' + (da ? fmtDate(da) + (db ? ' to ' + fmtDate(db) : '') : 'not set')} onClick={() => setOpen(!open)}>
+    <button ref={trigger} type="button" className="fcell" disabled={!s.canEdit} aria-expanded={open} aria-label={label + ': ' + (da ? fmtDate(da) + (db ? ' to ' + fmtDate(db) : '') : 'not set')} onClick={() => show(!open)}>
       <CalendarDays size={18} aria-hidden />
       <span className="fcell-t"><small>{label}</small>{da ? <b>{fmtDate(da)}{!single && <> <i aria-hidden>–</i> {db ? fmtDate(db) : <span className="ph">Return</span>}</>}</b> : <span className="ph">{single ? 'Date' : 'Depart – Return'}</span>}</span>
     </button>
-    {open && <div className="cal-pop"><Calendar a={a} b={b} single={single} onChange={onChange} onClose={() => setOpen(false)} onNone={onNone} /></div>}
+    {open && !phone && <div className="cal-pop" ref={pop}><Calendar a={a} b={b} single={single} onChange={onChange} onClose={() => show(false)} onNone={onNone} /></div>}
+    {/* Phone: the whole screen, a line that says what to do, months that scroll, and Done under the thumb. No keyboard involved. */}
+    {open && phone && createPortal(<div className="csheet" ref={sheet} role="dialog" aria-modal="true" aria-label={single ? 'Choose a date' : 'Choose your dates'} data-cal-sheet>
+      <div className="ssheet-top"><button type="button" className="icon-btn" aria-label="Back" onClick={() => show(false)}><ArrowLeft size={22} /></button><b className="csheet-t">{label}</b></div>
+      <p className="ssheet-hint">{single ? 'Tap the day you fly.' : 'Tap the day you leave, then the day you’re back.'}</p>
+      <Calendar scroll a={a} b={b} single={single} onChange={onChange} onClose={() => show(false)} onNone={onNone} />
+    </div>, document.body)}
   </div>
 }
 

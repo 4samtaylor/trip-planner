@@ -154,7 +154,7 @@ def walk(b, w):
     shot(pg, f'airports-japan-{tag}', full=False)
     tap(pg, pg.locator('.af-row', has=pg.locator('em', has_text='HND')))
     tap(pg, '.fbar .dc button.fcell')
-    check(pg.locator('.cal-m').count() == (1 if mobile(pg) else 2), 'range calendar shows ' + ('one month on a phone' if mobile(pg) else 'two months'))
+    check((pg.locator('[data-cal-sheet] .cal-m').count() >= 12) if mobile(pg) else (pg.locator('.cal-m').count() == 2), 'range calendar: ' + ('a full-screen sheet of scrolling months on a phone' if mobile(pg) else 'two months'))
     pg.keyboard.press('Escape')
     pick_dates(pg, '2027-04-06', '2027-04-16')
     d = docs()
