@@ -8,6 +8,7 @@ import PlaceSearch, { FoundCard, isRegion } from '../components/PlaceSearch'
 import type { Found } from '../components/PlaceSearch'
 import { Menu } from '../components/bits'
 import { Ring } from '../components/ui'
+import { Tapbacks } from '../components/Social'
 import { NightsBar, Stepper, useSteps } from '../components/Guide'
 import { stopParts } from '../lib/steps'
 import { CANDS, candOf, coreFor, hostFor } from '../lib/expert'
@@ -53,9 +54,11 @@ function StopRow({ st, i, parts }: { st: Stop; i: number; parts: ReturnType<type
         <BedDouble size={15} aria-hidden /><span>{stay ? stay + (booked ? ' · booked' : '') : st.area ? st.area + ' · find a hotel' : 'Where to sleep?'}</span><ChevronRight size={14} aria-hidden />
       </a>
       <a className="srow-link" href={'#days/' + st.id} onClick={e => { e.preventDefault(); s.go({ name: 'days', id: st.id }) }}>
-        <CalendarRange size={15} aria-hidden /><span>{filled ? filled + ' of ' + ds.length + (ds.length === 1 ? ' day' : ' days') + ' shaped' : ideas ? 'Your days · ' + ideas + (ideas === 1 ? ' idea' : ' ideas') : 'Your days'}</span><ChevronRight size={14} aria-hidden />
+        <CalendarRange size={15} aria-hidden /><span>{filled ? filled + ' of ' + ds.length + (ds.length === 1 ? ' day' : ' days') + ' shaped' : ideas ? 'Your days · ' + ideas + (ideas === 1 ? ' spot' : ' spots') : 'Your days'}</span><ChevronRight size={14} aria-hidden />
       </a>
+      <Tapbacks target={'stop:' + st.id} label={st.city} />
     </div>
+    {peer && <p className="srow-peer"><i aria-hidden />{peer.name} is looking at {st.city}</p>}
     {next && l && <p className="srow-leg"><span className="srow-leg-l" aria-hidden /><span>{st.city} to {next.city}: <b>{l.text}</b></span><a href={l.url} target="_blank" rel="noopener noreferrer">Directions</a></p>}
   </li>
 }
@@ -139,9 +142,9 @@ export default function TripView() {
     </div>}
 
     {s.stops.length > 0 && off.size > 0 && <div className="offroute">
-      <h3>Ideas waiting for a place</h3>
+      <h3>Spots waiting for a stop</h3>
       <ul>{[...off.entries()].map(([city, n]) => { const host = hostFor(city, cities); const known = !!candOf(city); return <li key={city}>
-        <span><b>{city === 'Japan' || city === 'Somewhere' ? 'Somewhere' : city}</b><small>{n} {n === 1 ? 'idea' : 'ideas'}: {s.offRoute.filter(p => p.city === city).slice(0, 2).map(p => p.name).join(', ')}{n > 2 ? '…' : ''}</small></span>
+        <span><b>{city === 'Japan' || city === 'Somewhere' ? 'Somewhere' : city}</b><small>{n} {n === 1 ? 'spot' : 'spots'}: {s.offRoute.filter(p => p.city === city).slice(0, 2).map(p => p.name).join(', ')}{n > 2 ? '…' : ''}</small></span>
         {known && <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => s.addStop(city)}>{host ? 'Day trip from ' + host : 'Add to route'}</button>}
       </li> })}</ul>
     </div>}

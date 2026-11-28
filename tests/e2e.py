@@ -7,6 +7,20 @@ from harness import *
 from playwright.sync_api import sync_playwright
 
 OUT = '/tmp/v4-'
+_open = open_page
+
+
+def open_page(b, w=1200, **kw):
+    """The v4 walks start on the Map tab, where the trip view now lives."""
+    kw.setdefault('hash_', '#map')
+    return _open(b, w, **kw)
+
+
+def skip_intro(pg, to='#map'):
+    pg.wait_for_selector('[data-welcome^="story"]')
+    pg.locator('.full-h .link', has_text='Skip intro').click()
+    pg.evaluate(f"location.hash = '{to}'")
+
 fails, shots, errs = [], [], []
 ONLY = sys.argv[1:]  # optional: names of scenarios to run
 
@@ -113,11 +127,13 @@ def walk(b, w):
     reset(seed(alex=True))
     pg = open_page(b, w, me=None)
     pg.wait_for_selector('.gate-card h1')
-    check(pg.locator('.gate-card h1').inner_text() == 'Who are you?', 'invite link opens on "Who are you?"')
+    check('invited you to plan Japan 2027' in pg.locator('.gate-card h1').inner_text(), 'invite link opens on the invite: ' + pg.locator('.gate-card h1').inner_text())
     check('t=' not in pg.url and pg.evaluate("localStorage.getItem('tp:key')") == KEY, 'trip key moved from the address bar to this device')
-    check(pg.locator('.who').count() == 2 and pg.locator('.who-new').count() == 1, 'existing people as big buttons, plus "I’m someone new"')
+    pg.click('.lockbtn'); pg.wait_for_selector('.who')
+    check(pg.locator('.gate-card h1').inner_text() == 'What should we call you?' and pg.locator('.who').count() == 2 and pg.locator('.who-new').count() == 1, 'existing people as big buttons, plus "I’m someone new"')
     shot(pg, f'who-{tag}')
     pg.locator('.who', has_text='Samuel').click()
+    skip_intro(pg)
     pg.wait_for_selector('.fbar')
     check(pg.evaluate("localStorage.getItem('tp:me')") == SAM, 'chosen person remembered on this device')
     check(pg.locator('.hero[data-map="live"] .fk-map').count() == 1, 'live map is the hero')
@@ -208,9 +224,9 @@ def walk(b, w):
     check(order == ['Tokyo', 'Hakone', 'Kanazawa', 'Osaka'], 'it lands where it adds the least travel: ' + ' > '.join(order))
     check('added as Place 3' in toast(pg), 'toast says where it went: ' + toast(pg))
     pg.fill('.psearch input', 'fuji'); pg.wait_for_timeout(600)
-    check('Idea' in pg.locator('.ps-row', has_text='Mount Fuji').inner_text(), 'an attraction is marked as an idea in the results')
+    check('Spot' in pg.locator('.ps-row', has_text='Mount Fuji').inner_text(), 'an attraction is marked as a spot in the results')
     pg.locator('.ps-row', has_text='Mount Fuji').click(); pg.wait_for_selector('.found')
-    check('Save as an idea in Hakone' in pg.locator('.found .btn.pri').inner_text() and pg.locator('.found .btn', has_text='Make it a stop').count() == 1, '"Add Mt. Fuji" files as an idea near the closest stop, or can be a stop')
+    check('Save as a spot in Hakone' in pg.locator('.found .btn.pri').inner_text() and pg.locator('.found .btn', has_text='Make it a stop').count() == 1, '"Add Mt. Fuji" files as an idea near the closest stop, or can be a stop')
     pg.locator('.found .btn.pri').click(); pg.wait_for_timeout(400)
     fj = [v for kk, v in docs().items() if kk.startswith('places/') and v.get('name') == 'Mount Fuji']
     check(len(fj) == 1 and fj[0]['city'] == 'Hakone' and fj[0].get('placeId') == 'poi_fuji' and 'lat' in fj[0] and fj[0].get('mapsUrl') and 'rating' not in fj[0], 'idea saved with its place details, and no rating was paid for')
@@ -387,7 +403,7 @@ def walk(b, w):
     tap(pg, f'.dayc[data-day="{day}"] .node[data-slot="lunch"] .node-l'); pg.wait_for_selector('.finder')
     check('From ' + first in pg.locator('.finder-from').inner_text(), 'the next node starts from the previous spot')
     ideas = pg.locator('.finder .frow[data-idea]').count()
-    check(ideas >= 1 and 'from your ideas' in pg.locator('.finder').inner_text().lower(), f'"From your ideas" lists saved food ideas for lunch ({ideas})')
+    check(ideas >= 1 and 'from your spots' in pg.locator('.finder').inner_text().lower(), f'"From your ideas" lists saved food ideas for lunch ({ideas})')
     tap(pg, pg.locator('.finder .chip', has_text='Ramen')); pg.wait_for_timeout(400)
     check('Ramen' in pg.locator('.finder .frow[data-spot]').first.inner_text(), 'cuisine chip narrows to ramen')
     pg.fill('.finder .hsearch input', 'sushi'); pg.keyboard.press('Enter'); pg.wait_for_timeout(400)
@@ -423,9 +439,9 @@ def walk(b, w):
         if int(dd) != day:
             tap(pg, f'.dayc[data-day="{dd}"] .dayc-h')
     # ideas bucket
-    tap(pg, pg.locator('.days-acts .btn', has_text='Ideas'))
+    tap(pg, '.spots-main')
     pg.wait_for_selector('.sheet .pgroup')
-    check('Ideas for Kyoto' in pg.locator('.sheet-h h2').inner_text() and pg.locator('.sheet .prow').count() >= 10, 'ideas bucket one tap away, with ' + str(pg.locator('.sheet .prow').count()) + ' ideas')
+    check('Spots in Kyoto' in pg.locator('.sheet-h h2').inner_text() and pg.locator('.sheet .prow').count() >= 10, 'ideas bucket one tap away, with ' + str(pg.locator('.sheet .prow').count()) + ' ideas')
     pid = pg.locator('.sheet .pgroup.mine .prow').first.get_attribute('data-id')
     tap(pg, f'.sheet .prow[data-id="{pid}"] .seg button.maybe')
     check(docs()['places/' + pid]['votes'].get(SAM) == 'maybe', 'vote Yes / Maybe / Pass in the bucket')
@@ -445,7 +461,7 @@ def walk(b, w):
     check('Flight in: SFO to HND' in pg.locator('.dayc.open').inner_text() and 'ABC123' in pg.locator('.dayc.open').inner_text(), 'the flight shows on the arrival day')
 
     # ---- book
-    tap(pg, '.top-acts a[href="#book"]'); pg.wait_for_selector('.blist')
+    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist')
     items = pg.locator('.brow .bitem b').all_inner_texts()
     fr = pg.locator('.brow', has_text='Flight SFO to HND')
     check(fr.count() == 1 and 'NH107' in fr.inner_text() and fr.locator('input[type=checkbox]').is_checked() and fr.locator('.bf.code input').input_value() == 'ABC123' and fr.locator('.bf.cost input').input_value() == '1960', 'booked flight row comes from the saved flight (code, total cost for 2)')
@@ -460,7 +476,7 @@ def walk(b, w):
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
 
     # ---- settings
-    tap(pg, '.top-acts a[href="#settings"]'); pg.wait_for_selector('.sheet .set')
+    pg.evaluate("location.hash = '#settings'"); pg.wait_for_selector('.sheet .set')
     tap(pg, pg.locator('.sheet .btn', has_text='Copy invite link')); pg.wait_for_timeout(200)
     clip = pg.evaluate('navigator.clipboard.readText()')
     check(clip == 'https://4samtaylor.github.io/trip-planner/?t=' + KEY, 'Copy invite link: ' + clip.replace(KEY, 'KEY'))
@@ -468,8 +484,8 @@ def walk(b, w):
     shot(pg, f'settings-{tag}', full=False)
     tap(pg, pg.locator('.sheet .btn', has_text='Leave this trip')); tap(pg, pg.locator('.sheet .btn.danger', has_text='Leave the trip'))
     pg.wait_for_selector('.gate-card')
-    check('Open your invite link' in pg.locator('.gate-card h1').inner_text() and pg.evaluate("localStorage.getItem('tp:key')") is None, 'leaving forgets the trip on this device and shows the landing')
-    check('new trips' in pg.locator('.gate-note').inner_text().lower(), 'landing notes that new trips are created by the owner')
+    check('Plan a trip together' in pg.locator('.gate-card h1').inner_text() and pg.evaluate("localStorage.getItem('tp:key')") is None, 'leaving forgets the trip on this device and shows the landing')
+    check(pg.locator('.gate-card .btn.pri', has_text='Start a new trip').count() == 1 and pg.locator('.tcard').count() == 0, 'the landing offers a new trip, and the trip you left is off the list')
     shot(pg, f'landing-{tag}', full=False)
     finish(pg, f'walk-{tag}')
 
@@ -557,9 +573,9 @@ def nokey(b, w):
     pg.fill('.bookform input[placeholder="e.g. Gion townhouse"]', '金沢の宿'); pg.fill('.bookform input[placeholder="Code"]', 'KNZ1'); tap(pg, '.bookform .btn.pri'); pg.wait_for_timeout(500)
     bk = docs().get('bookings/lodging-' + jid, {})
     check(bk.get('status') == 'booked' and bk.get('code') == 'KNZ1' and 'didn’t save' not in toast(pg), 'its lodging booking is keyed by the stop id and saves: bookings/lodging-' + jid)
-    tap(pg, '.top-acts a[href="#book"]'); pg.wait_for_selector('.blist')
+    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist')
     check(pg.locator(f'.brow[data-key="lodging-{jid}"] input[type=checkbox]').is_checked() and pg.locator('.brow[data-key="lodging-tokyo"]').count() == 1, 'and the Book sheet finds it; existing cities keep their old keys')
-    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+    pg.evaluate(f"location.hash = '#stop/{jid}'"); pg.wait_for_selector('.stop-page textarea[aria-label^="Notes for"]')
     pg.evaluate("document.querySelector('textarea[aria-label^=\"Notes for\"]').focus()")
     pg.evaluate("(() => { const t = document.querySelector('textarea[aria-label^=\"Notes for\"]'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'x'.repeat(195000)); t.dispatchEvent(new Event('input', { bubbles: true })) })()")
     pg.keyboard.press('Tab'); pg.wait_for_timeout(600)
@@ -579,7 +595,7 @@ def nokey(b, w):
     pg.keyboard.press('Escape')
     # add the key in Settings: the map turns on (the fake google is injected now)
     pg.evaluate(GOOGLE_JS)
-    tap(pg, '.top-acts a[href="#settings"]'); pg.wait_for_selector('.sheet .set')
+    pg.evaluate("location.hash = '#settings'"); pg.wait_for_selector('.sheet .set')
     check('Add a Google Maps key' in pg.locator('.sheet').inner_text(), 'Settings carries the same gentle note')
     shot(pg, f'nokey-settings-{tag}', full=False)
     pg.fill('.sheet input[aria-label="Google Maps API key"]', 'AIza-test'); pg.keyboard.press('Enter'); pg.wait_for_timeout(700)
@@ -599,10 +615,11 @@ def trouble(b, w):
     check(pg.locator('.gate-card h1').inner_text() == 'This link doesn’t open a trip', 'wrong key: "This link doesn’t open a trip"')
     shot(pg, f'wrong-key-{tag}', full=False)
     pg.locator('.gate-card .btn').click(); pg.wait_for_selector('.gate-f input')
-    check('Open your invite link' in pg.locator('.gate-card h1').inner_text(), 'and a way back to the landing')
-    pg.fill('.gate-f input', APP + '?t=' + KEY); pg.click('.gate-f .btn.pri'); pg.wait_for_selector('.gate-card h1:has-text("Who are you?")')
+    check('Plan a trip together' in pg.locator('.gate-card h1').inner_text() and pg.locator('.tcard').count() == 0, 'and a way back to the landing, with the bad link forgotten')
+    pg.fill('.gate-f input', APP + '?t=' + KEY); pg.click('.join .btn'); pg.wait_for_selector('.gate-card h1:has-text("invited you")')
     check(True, 'pasting a full invite link on the landing opens the trip')
-    pg.click('.who-new'); pg.fill('.gate-f input', 'Alex'); pg.click('.gate-f .btn.pri'); pg.wait_for_selector('.fbar')
+    pg.click('.lockbtn'); pg.wait_for_selector('.who-new')
+    pg.click('.who-new'); pg.fill('.gate-f input', 'Alex'); pg.click('.gate-f .btn.pri'); skip_intro(pg); pg.wait_for_selector('.fbar')
     ppl = {k: v for k, v in docs().items() if k.startswith('people/')}
     check(len(ppl) == 2 and any(v['name'] == 'Alex' for v in ppl.values()), '"I’m someone new" creates a person: ' + ', '.join(v['name'] for v in ppl.values()))
     finish(pg, f'wrongkey-{tag}')
@@ -653,12 +670,9 @@ def together(b, w):
     # Alex changes nights; Samuel sees it without reloading
     tap(c, '.stop-h button[aria-label="One more night in Hakone"]'); a.wait_for_timeout(800)
     check(a.locator('.srow[data-stop="hakone"] .stepper b').inner_text().startswith('2'), 'a change by one person appears for the other through the broadcast')
-    guide_open(a)
-    check(a.locator('.live-chip').count() == 1 and 'Alex' in a.locator('.live-chip').inner_text(), 'the guide notes it quietly: ' + a.locator('.live-chip').inner_text())
-    a.click('.live-chip')
-    check('set Hakone to 2 nights' in a.locator('.live-list').inner_text(), 'in words: ' + a.locator('.live-list li').first.inner_text())
+    check('Alex moved Hakone to 2 nights' in toast(a), 'a quiet toast says it in words: ' + toast(a))
+    check(a.locator('.toast button', has_text='See').count() == 1, 'with a way to see it')
     shot(a, f'together-{tag}', full=False)
-    guide_close(a)
     # both edit different fields of the same doc at once
     tap(a, '.srow[data-stop="tokyo"] button[aria-label="One more night in Tokyo"]')
     c.evaluate("location.hash = '#stop/tokyo'"); c.wait_for_selector('.stop-h h2:has-text("Tokyo")')
@@ -685,18 +699,24 @@ def together(b, w):
     shot(a, f'talk-{tag}', full=False)
     # "since you last looked": Alex worked while Samuel was away
     finish(a, f'together-a-{tag}'); finish(c, f'together-c-{tag}')
-    reset(seed(alex=True, extra={'seen/' + SAM: {'at': int(time.time() * 1000) - 3600_000}, 'stops/tokyo': stamp(kind='nights', ago_ms=600_000),
-                                 'places/p01': stamp(kind='vote', ago_ms=500_000), 'places/p02': stamp(kind='vote', ago_ms=400_000)}))
-    a = open_page(b, w, me=SAM); a.wait_for_selector('.srow'); guide_open(a)
-    check(a.locator('.g-step h2').inner_text() == 'Since you last looked' and 'Alex' in a.locator('.news').inner_text(), 'welcome back card: ' + a.locator('.news').inner_text().replace('\n', ' / '))
+    reset(seed(alex=True, extra={'seen/' + SAM: {'at': int(time.time() * 1000) - 3600_000}}))
+    rpc('put_doc', 'stops/tokyo', {'nights': 4, **stamp(kind='nights', ago_ms=600_000)})
+    rpc('put_doc', 'places/p01', {'votes': {ALEX: 'yes'}, **stamp(kind='vote', ago_ms=500_000)})
+    a = open_page(b, w, me=SAM); a.wait_for_selector('.story')
+    check('Alex' in a.locator('.story-who').inner_text() and a.locator('.story-b h2').count() == 1, 'welcome back: the catch-up opens by itself: ' + a.locator('.story-b h2').inner_text().replace('\n', ' '))
     shot(a, f'since-{tag}', full=False)
+    before = docs()['seen/' + SAM]['at']
+    a.evaluate("window.dispatchEvent(new Event('pagehide'))"); a.wait_for_timeout(400)
+    check(docs()['seen/' + SAM]['at'] == before, 'leaving with things unseen keeps the old mark, so they wait for next time')
+    while a.locator('[data-caught-up]').count() == 0:
+        a.click('.story-f .btn.pri'); a.wait_for_timeout(250)
+    a.click('.story-f .btn.pri'); a.wait_for_timeout(400)
+    check(a.locator('.story').count() == 0 and docs()['seen/' + SAM]['at'] > before, 'Done moves on and remembers')
     a.evaluate("(() => { window.__KEEP = []; const f = window.fetch; window.fetch = (u, o) => { window.__KEEP.push([String(u), !!(o && o.keepalive)]); return f(u, o) } })()")
     before = docs()['seen/' + SAM]['at']
     a.wait_for_timeout(30); a.evaluate("window.dispatchEvent(new Event('pagehide'))"); a.wait_for_timeout(500)
     keep = a.evaluate('window.__KEEP')
     check(any('put_doc' in u and k for u, k in keep) and docs()['seen/' + SAM]['at'] > before, 'the "seen" mark on leaving the page is sent with keepalive, so it survives the page closing')
-    act(a, 'Got it')
-    check(a.locator('.g-step h2').inner_text() != 'Since you last looked' and 'seen/' + SAM in docs(), 'Got it moves on and remembers')
     finish(a, f'since-{tag}')
 
 
@@ -716,10 +736,10 @@ def today_view(b, w):
         'days/d2': {'slots': {'bfast': {'chosen': 'g_c1', 'candidates': {'g_c1': cafe}}}},
         'places/p01': {'day': 2, 'slot': 'am', 'slotOrder': 1, 'lat': 35.7148, 'lng': 139.7967}, 'places/p10': {'day': 2, 'slot': 'dinner', 'slotOrder': 2},
     }))
-    pg = open_page(b, w)
+    pg = open_page(b, w, hash_='')
     pg.wait_for_selector('.days-page .dayc.today')
     check('#days/tokyo/2' in pg.url, 'during the trip the page opens on today: ' + pg.url.split('#')[1])
-    check(pg.locator('.top-acts .today').count() == 1 and pg.locator('.dayc.today.open .today-tag').count() == 1, 'Today button and tag')
+    check(pg.locator('.dayc.today.open .today-tag').count() == 1 and pg.locator('.tabbar .tab.on[href="#days"]').count() == 1, 'Today tag, on the Days tab')
     txt = pg.locator('.dayc.today').inner_text()
     check('Sleeping at Hotel Gracery Shinjuku' in txt and '1-19-1 Kabukicho' in txt and 'TYO-4411' in txt, 'tonight\'s hotel with address and confirmation code')
     check('Fuglen' in txt and 'Senso-ji' in txt and 'min walk' in txt and pg.locator('.dayc.today .spot a', has_text='Directions').count() >= 2, 'today\'s nodes with spots and Directions links')
@@ -757,7 +777,7 @@ def elsewhere(b, w):
     check(pg.locator('.pop').count() == 0, 'no Japan suggestions outside Japan')
     pg.evaluate("location.hash = '#stop/lisbon'"); pg.wait_for_selector('.stop-page')
     check(pg.locator('.area b').all_inner_texts()[0].startswith('City centre') and 'Near the station' in pg.locator('.areas').inner_text(), 'generic neighbourhood chips elsewhere')
-    tap(pg, '.top-acts a[href="#book"]'); pg.wait_for_selector('.blist')
+    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist')
     items = ' | '.join(pg.locator('.brow .bitem b').all_inner_texts())
     check('Shinkansen' not in items and 'Visit Japan' not in items and 'Ghibli' not in items and 'Flight SFO to LIS' in items and 'Lodging in Lisbon' in items, 'Japan-only release rules do not apply: ' + items)
     check(pg.locator('#sec-rail').count() == 0, 'no rail pass note')

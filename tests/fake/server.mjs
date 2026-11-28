@@ -1,6 +1,6 @@
 /* A local stand-in for Supabase, for the browser tests. One process serves:
      /trip-planner/*          the built site (dist/)
-     /rest/v1/rpc/:fn         the three SQL functions, with PostgREST-style errors
+     /rest/v1/rpc/:fn         the SQL functions, with PostgREST-style errors
      /realtime/v1/websocket   the realtime protocol (vsn 2.0.0): joins, heartbeats, broadcast, presence
      /__test/*                controls for the tests (reset, read docs, write as someone else, go offline)
    The real supabase-js client talks to it unchanged. Nothing here reaches the internet. */
@@ -15,7 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../d
 const port = Number(process.argv[2] || 4174)
 const db = new FakeDb()
 let offline = false
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' }
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' }
 const body = req => new Promise(res => { let s = ''; req.on('data', c => { s += c }); req.on('end', () => { try { res(s ? JSON.parse(s) : {}) } catch { res({}) } }) })
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json', ...CORS }); res.end(JSON.stringify(obj)) }
@@ -26,11 +26,13 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/__test/')) {
     const b = await body(req)
     const what = url.pathname.slice(8)
-    if (what === 'reset') { db.trips.clear(); db.log.length = 0; offline = false; db.failWith = null; for (const [k, docs] of Object.entries(b.trips || {})) db.grant(k, docs, b.by || null); return json(res, 200, { ok: true }) }
+    if (what === 'reset') { db.trips.clear(); db.meta.clear(); db.activity.clear(); db.subs.clear(); db.created = 0; db.createLimit = b.createLimit ?? 20; db.noBefore = !!b.noBefore; db.log.length = 0; offline = false; db.failWith = null; for (const [k, docs] of Object.entries(b.trips || {})) db.grant(k, docs, b.by || null); return json(res, 200, { ok: true }) }
     if (what === 'docs') return json(res, 200, db.docs(url.searchParams.get('key')))
     if (what === 'log') return json(res, 200, db.log)
     if (what === 'offline') { offline = !!b.on; if (offline) for (const s of sockets) s.terminate(); return json(res, 200, { offline }) }
-    if (what === 'rpc') { try { return json(res, 200, { data: db.rpc(b.fn, b.args) }) } catch (e) { return json(res, 200, { error: e.message }) } }
+    if (what === 'rpc') { try { return json(res, 200, { data: db.rpc(b.fn, b.args, b.at ? { at: new Date(b.at).toISOString().replace('Z', '000+00:00') } : {}) }) } catch (e) { return json(res, 200, { error: e.message }) } }
+    if (what === 'subs') return json(res, 200, [...(db.subs.get(url.searchParams.get('key')) || new Map()).values()])
+    if (what === 'trips') return json(res, 200, [...db.trips.keys()].map(k => ({ key: k, ...db.meta.get(k) })))
     return json(res, 404, {})
   }
   const m = url.pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/)

@@ -1,10 +1,12 @@
 /* Opens the shared plan: the trip key from the invite link, the Supabase client, and who you are on this device. */
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
-import { createBackend } from './backend'
+import { channelName, createBackend } from './backend'
 import type { Backend, Client, Status } from './backend'
+import { forgetTrip, loadTrips, newKey, tripEntry, upsertTrip } from './trips'
+import type { TripEntry } from './trips'
 
-/* Safe to ship: this key can only call the three trip functions, and those need the trip key. */
+/* Safe to ship: this key can only call the trip functions, and those need the trip key. */
 const SUPABASE_URL = 'https://sqeflkzeafnxekbkgzqd.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_1EO-7mW-w25dNf3l5vJLKg_PFk3Vb4F'
 export const SITE_URL = 'https://4samtaylor.github.io/trip-planner/'
@@ -19,27 +21,68 @@ const ls = {
 }
 const storage = (() => { try { localStorage.getItem('x'); return localStorage } catch { return null } })()
 
-/* The invite link carries the key as ?t=. Keep it on this device and take it out of the address bar. */
+/* Move to a trip on this device: remember who you were on the one you leave, and who you are on the one you open. */
+function rememberMe() { const k = ls.get(K_KEY); if (k && k.length >= 20) upsertTrip(k, { me: ls.get(K_ME), lastOpened: tripEntry(k)?.lastOpened || Date.now() }) }
+function openOnDevice(key: string, patch: Partial<TripEntry> = {}) {
+  if (ls.get(K_KEY) !== key) {
+    rememberMe()
+    const e = tripEntry(key)
+    if (e?.me) ls.set(K_ME, e.me); else ls.del(K_ME)
+    ls.set(K_KEY, key)
+  }
+  /* A trip made on this device already knows who you are, before anything is written to it. */
+  if (patch.me) ls.set(K_ME, patch.me)
+  const known = !!tripEntry(key)
+  upsertTrip(key, { lastOpened: Date.now(), me: ls.get(K_ME), ...(known ? {} : { role: 'guest', welcome: ls.get(K_ME) ? 'done' : 'pending' }), ...patch })
+}
+/* The invite link carries the key as ?t=. Keep it on this device and take it out of the address bar.
+   A notification opens ?open=<channel>, which names one of the trips already on this device without showing its key. */
 function takeKey(): string | null {
   try {
     const u = new URL(location.href)
-    const t = u.searchParams.get('t')
-    if (t !== null) {
-      u.searchParams.delete('t')
+    const t = u.searchParams.get('t'), open = u.searchParams.get('open')
+    if (t !== null || open !== null) {
+      u.searchParams.delete('t'); u.searchParams.delete('open')
       history.replaceState(null, '', u.pathname + (u.search || '') + u.hash)
+    }
+    if (open) {
+      const e = loadTrips().find(x => x.chan === open)
+      if (e) { openOnDevice(e.key); return e.key }
+      /* A notification for a trip this device doesn't have: open normally, and don't pretend there is something to catch up on. */
+      if (location.hash === '#catchup') history.replaceState(null, '', u.pathname + (u.search || ''))
+    }
+    if (t !== null) {
       const key = t.trim()
-      if (key.length >= 20) { if (ls.get(K_KEY) !== key) ls.del(K_ME); ls.set(K_KEY, key); return key }
+      if (key.length >= 20) { openOnDevice(key); return key }
       /* Too short to be a key: treat it as a bad link rather than opening someone's older trip. */
       return key ? key : ls.get(K_KEY)
     }
   } catch { /* odd URL: fall back to what we have */ }
-  return ls.get(K_KEY)
+  const k = ls.get(K_KEY)
+  if (k && k.length >= 20 && !tripEntry(k)) upsertTrip(k, { me: ls.get(K_ME), welcome: ls.get(K_ME) ? 'done' : 'pending' })
+  return k
 }
 let firstKey: string | null | undefined
 
 export function inviteLink(key: string): string {
   const here = typeof location !== 'undefined' && /^https?:/.test(location.origin) && !/^(localhost|127\.)/.test(location.hostname) ? location.origin + location.pathname : SITE_URL
   return here + '?t=' + encodeURIComponent(key)
+}
+
+let shared: Client | null = null
+/* Trip functions that don't need a trip to be open: making one, or asking about one on the My trips list. */
+export async function tripRpc(fn: string, args: Record<string, any>): Promise<any> {
+  shared ||= makeClient()
+  let res: { data: any; error: any }
+  try { res = await shared.rpc(fn, args) } catch (e) { res = { data: null, error: e } }
+  if (res.error) throw new Error(String(res.error?.message || res.error || 'failed'))
+  return res.data
+}
+/* Make a trip on the server and put it on this device. The first docs are written once it is open. */
+export async function createTripOnServer(name: string): Promise<string> {
+  const key = newKey()
+  await tripRpc('create_trip', { p_key: key, p_name: name.slice(0, 80) || 'New trip' })
+  return key
 }
 
 function makeClient(): Client {
@@ -72,11 +115,32 @@ export function useCloud() {
     return () => { un(); un2(); b.close() }
   }, [key, badKey])
 
-  const chooseMe = useCallback((id: string) => { ls.set(K_ME, id); setUid(id) }, [])
-  const leave = useCallback(() => { backend?.forget(); ls.del(K_KEY); ls.del(K_ME); firstKey = null; setUid(null); setKey(null); try { history.replaceState(null, '', location.pathname) } catch { /* fine */ } }, [backend])
+  const [trips, setTrips] = useState<TripEntry[]>(() => loadTrips())
+  const chooseMe = useCallback((id: string) => { ls.set(K_ME, id); setUid(id); if (key) setTrips(upsertTrip(key, { me: id })) }, [key])
+  const patchTrip = useCallback((k: string, patch: Partial<TripEntry>) => { setTrips(upsertTrip(k, patch)) }, [])
+  /* Open another trip on this device (one already on the list, a pasted invite, or one just made). */
+  const openTrip = useCallback((k: string, patch: Partial<TripEntry> = {}) => {
+    openOnDevice(k, patch)
+    firstKey = k
+    setHasData(false); setStatus('loading')
+    setUid(ls.get(K_ME)); setKey(k); setTrips(loadTrips())
+    try { history.replaceState(null, '', location.pathname) } catch { /* fine */ }
+  }, [])
+  /* Back to the landing, keeping every trip on the list. */
+  const home = useCallback(() => { rememberMe(); ls.del(K_KEY); ls.del(K_ME); firstKey = null; setUid(null); setKey(null); setTrips(loadTrips()); try { history.replaceState(null, '', location.pathname) } catch { /* fine */ } }, [])
+  const leave = useCallback(() => {
+    backend?.forget()
+    if (key) forgetTrip(key)
+    ls.del(K_KEY); ls.del(K_ME); firstKey = null; setUid(null); setKey(null); setTrips(loadTrips())
+    try { history.replaceState(null, '', location.pathname) } catch { /* fine */ }
+  }, [backend, key])
+  const forget = useCallback((k: string) => { setTrips(forgetTrip(k)) }, [])
+  /* The channel name is safe to show; it lets a notification say which trip to open. */
+  const [chan, setChan] = useState('')
+  useEffect(() => { let on = true; setChan(''); if (key && !badKey) void channelName(key).then(c => { if (on) { setChan(c); if (tripEntry(key)?.chan !== c) setTrips(upsertTrip(key, { chan: c, lastOpened: tripEntry(key)?.lastOpened || Date.now() })) } }).catch(() => {}); return () => { on = false } }, [key, badKey])
 
   const state: CloudState = !key ? 'nokey' : badKey || status === 'denied' ? 'denied' : hasData ? 'ready' : status === 'offline' ? 'unreachable' : 'loading'
-  return { db: backend?.db || null, backend, key: badKey ? null : key, uid, state, offline: status === 'offline', chooseMe, leave }
+  return { db: backend?.db || null, backend, key: badKey ? null : key, uid, state, offline: status === 'offline', chooseMe, leave, home, openTrip, forget, trips, patchTrip, chan }
 }
 
 type ColOpts = { onErr: (path: string, e: any) => void; onMeta?: (fromCache: boolean) => void }

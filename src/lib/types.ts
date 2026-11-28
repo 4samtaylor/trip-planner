@@ -15,7 +15,7 @@ export type Spot = {
 }
 
 export type Place = Stamp & {
-  id: string; name: string; city: string; type: string
+  id: string; name: string; city: string; type: string; by?: string
   note?: string; url?: string; status?: string; order?: number
   cost?: number | null; date?: string; time?: string; booking?: string; bookedBy?: string
   votes?: Record<string, Vote | null>
@@ -34,6 +34,12 @@ export type Trip = Stamp & {
   flightPlan?: Leg[] | null
   guide?: Record<string, 'done' | 'skipped' | null>
   cityPicks?: Record<string, Record<string, boolean | null>>
+  /* v5 */
+  createdBy?: string | null
+  nameAuto?: boolean | null                       // the name was made up from the destination, so it can follow it
+  dest?: { name: string; placeId?: string; lat?: number; lng?: number; country?: string } | null
+  wizard?: { step?: number; done?: boolean | null } | null
+  est?: { hotel?: number | null; food?: number | null; fun?: number | null; local?: number | null } | null
 }
 export type Stay = {
   placeId?: string; name: string; lat?: number; lng?: number; address?: string
@@ -54,13 +60,19 @@ export type SlotPlan = { chosen?: string | null; candidates?: Record<string, Can
 export type Day = Stamp & { id: string; city?: string; stay?: string; notes?: string | null; plans?: string; forward?: boolean | null; slotNotes?: Record<string, string | null>; slots?: Record<string, SlotPlan | null> }
 export type Booking = Stamp & { id: string; owner?: string | null; status?: 'todo' | 'booked' | null; code?: string; cost?: number | null; when?: string; note?: string }
 export type Flight = Stamp & { id: string; from: string; to: string; date: string; airline?: string; number?: string; departTime?: string; arriveTime?: string; price?: number | null; priceIsTotal?: boolean; code?: string; bookedBy?: string; order?: number }
-export type Person = { id: string; name?: string; color?: string; homeAirport?: string | null }
+export type Person = { id: string; name?: string; color?: string; homeAirport?: string | null; onboarded?: boolean | null }
 export type MapsConfig = { apiKey?: string | null; mapId?: string | null }
 export type Expense = Stamp & { id: string; what?: string; amount?: number; paidBy?: string; split?: 'even' | 'payer' | 'other'; at?: number }
-export type Comment = { id: string; placeId?: string; by?: string; text?: string; at?: number }
+export type Comment = { id: string; target?: string; placeId?: string; by?: string; text?: string; at?: number; mentions?: string[] }
+/* One doc per thing reacted to: who left which tapback. */
+export type Reactions = { id: string } & Record<string, string | null>
 export type Item = Stamp & { id: string; text: string; group?: string; done?: boolean; order?: number }
-export type Q = Stamp & { id: string; q: string; a?: string; order?: number }
+/* An open question. With options it is a poll; `a` is the answer once it is locked in. */
+export type Q = Stamp & { id: string; q: string; a?: string | null; order?: number; options?: string[]; votes?: Record<string, number | null>; by?: string; at?: number }
 export type Seen = { id: string; at?: number }
 
-export type View = { name: 'trip' } | { name: 'stop'; id: string } | { name: 'days'; id: string; day?: number }
-export type SheetId = 'book' | 'pack' | 'check' | 'settings' | null
+/* Four places. Home; Map (the trip, and one stop's stay); Days; Wallet. */
+export type View = { name: 'home' } | { name: 'trip' } | { name: 'stop'; id: string } | { name: 'days'; id: string; day?: number } | { name: 'wallet' }
+export type TabId = 'home' | 'map' | 'days' | 'wallet'
+export const tabOf = (v: View): TabId => (v.name === 'home' ? 'home' : v.name === 'wallet' ? 'wallet' : v.name === 'days' ? 'days' : 'map')
+export type SheetId = 'book' | 'pack' | 'check' | 'settings' | 'trips' | 'polls' | null

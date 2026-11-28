@@ -43,7 +43,7 @@ export function buildSteps(s: Store): Step[] {
       const mine = s.placesOfStop(st.id)
       const left = s.uid ? mine.filter(p => !voteOf(p, s.uid)).length : 0
       add({ id: 'days:' + st.id, ch: 5, kind: 'days', stopId: st.id, title: 'Let’s shape your ' + (ds.length === 1 ? 'day' : ds.length + ' days') + ' in ' + st.city + '.', line: 'shape your ' + (n === 1 ? 'day' : 'days') + ' in ' + st.city,
-        note: i === 0 ? 'Places and beds are enough to travel on. Day plans are for people who like them.' : left ? left + (left === 1 ? ' idea' : ' ideas') + ' here still to vote on.' : undefined }, filled)
+        note: i === 0 ? 'Places and beds are enough to travel on. Day plans are for people who like them.' : left ? left + (left === 1 ? ' spot' : ' spots') + ' here still to vote on.' : undefined }, filled)
       s.splits.filter(p => s.stopOf(p)?.id === st.id && !s.later.includes(p.id)).forEach(p =>
         add({ id: 'talk:' + p.id, ch: 5, kind: 'talk', placeId: p.id, stopId: st.id, title: 'You two see ' + p.name + ' differently.', line: 'settle ' + p.name }, false))
     })

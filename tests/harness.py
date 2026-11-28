@@ -53,22 +53,36 @@ def seed(maps=True, alex=False, extra=None, drop=()):
     return d
 
 
-def reset(docs=None, key=KEY, trips=None):
-    _post('/__test/reset', {'trips': trips if trips is not None else {key: docs if docs is not None else seed()}})
+def reset(docs=None, key=KEY, trips=None, create_limit=20, no_before=False):
+    _post('/__test/reset', {'trips': trips if trips is not None else {key: docs if docs is not None else seed()}, 'createLimit': create_limit, 'noBefore': no_before})
 
 
 def docs(key=KEY):
     return json.loads(urllib.request.urlopen(BASE + '/__test/docs?key=' + key, timeout=5).read())
 
 
-def rpc(fn, path=None, data=None, mode='update', by=ALEX, key=KEY):
-    """A write made by someone else, straight on the fake database. It broadcasts like the real one."""
+def rpc(fn, path=None, data=None, mode='update', by=ALEX, key=KEY, ago_min=None):
+    """A write made by someone else, straight on the fake database. It broadcasts like the real one.
+    `ago_min` backdates the activity row, so tests can spread changes over time."""
     args = {'p_key': key}
     if path:
         args['p_path'] = path
     if fn == 'put_doc':
         args.update({'p_data': data, 'p_mode': mode, 'p_by': by})
-    return _post('/__test/rpc', {'fn': fn, 'args': args})
+    if fn == 'delete_doc':
+        args.update({'p_by': by})
+    body = {'fn': fn, 'args': args}
+    if ago_min is not None:
+        body['at'] = int(time.time() * 1000) - int(ago_min * 60000)
+    return _post('/__test/rpc', body)
+
+
+def subs(key=KEY):
+    return json.loads(urllib.request.urlopen(BASE + '/__test/subs?key=' + key, timeout=5).read())
+
+
+def trips():
+    return json.loads(urllib.request.urlopen(BASE + '/__test/trips', timeout=5).read())
 
 
 def stamp(by=ALEX, kind='edit', ago_ms=0):
@@ -83,14 +97,17 @@ def log():
     return json.loads(urllib.request.urlopen(BASE + '/__test/log', timeout=5).read())
 
 
-def open_page(browser, width=1200, height=None, me=SAM, key=KEY, google=True, url=None, dark=False, hash_=''):
+def open_page(browser, width=1200, height=None, me=SAM, key=KEY, google=True, url=None, dark=False, hash_='', init=None, reduced=False, ua=None):
     """A fresh browser context. With `me` set, this device already knows who you are (no "Who are you?")."""
     ctx = browser.new_context(viewport={'width': width, 'height': height or (844 if width < 700 else 900)}, device_scale_factor=1,
-                              has_touch=width < 700, is_mobile=width < 700, color_scheme='dark' if dark else 'light')
+                              has_touch=width < 700, is_mobile=width < 700, color_scheme='dark' if dark else 'light',
+                              reduced_motion='reduce' if reduced else 'no-preference', **({'user_agent': ua} if ua else {}))
     ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
     ctx.add_init_script(f"window.__TP_FAKE_BACKEND__ = {{ url: '{BASE}' }};")
     if google:
         ctx.add_init_script(GOOGLE_JS)
+    for js in init or []:
+        ctx.add_init_script(js)
     if me:
         ctx.add_init_script(f"try {{ if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('tp:key', '{key}'); localStorage.setItem('tp:me', '{me}') }} }} catch (e) {{}}")
     # The sandbox has no route to Google Fonts. Fail fast so pages don't wait on it.

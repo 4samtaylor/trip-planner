@@ -6,6 +6,9 @@ import { useFocusPin, useScene } from '../components/LiveMap'
 import type { Pin, Scene } from '../components/LiveMap'
 import { CopyText } from '../components/bits'
 import { MiniVote, Photos, Rating, VoteDots } from '../components/ui'
+import { Tapbacks } from '../components/Social'
+import { money } from '../lib/logic'
+import { ratesFor } from '../lib/estimate'
 import type { Photo } from '../lib/gmaps'
 import { Field } from '../components/Field'
 import { Stepper } from '../components/Guide'
@@ -146,6 +149,8 @@ export default function StopView({ id }: { id: string }) {
   const adv = nightsAdvice(stop.city, n)
   const areas = areasFor(stop.city)
   const booked = s.lodgingBooked(stop)
+  const spotN = s.placesOfStop(id).length, dayN = s.daysOfStop(id)
+  const peer = s.peers.find(p => !p.you && p.stop === id)
   const brow = s.bookings[s.lodgingKey(stop)]
   const search = async (text: string, label: string) => {
     if (!g) { s.notify('Add a Google Maps key in Settings to search hotels here.'); return }
@@ -161,6 +166,9 @@ export default function StopView({ id }: { id: string }) {
   }
   const sideCands = CANDS.filter(c => c.kind === 'side' && (c.hosts || []).includes(stop.city) && !s.stops.some(x => x.city === c.city || (x.sideTrips || []).includes(c.city)))
   const l = next ? s.legInfo(stop, next) : null
+  /* What this stop would cost to sleep in, from Google's price level. A guess, and it says so. */
+  const nts = nightsOf(stop), rooms = Math.ceil(s.travelers / 2)
+  const stayGuess = (price?: number | null) => { const base = ratesFor(s.japan, s.trip.est).hotel; const k = price == null ? 1 : [0.5, 0.6, 1, 1.7, 2.8][Math.max(0, Math.min(4, price))]; return nts + (nts === 1 ? ' night' : ' nights') + (dates ? ', ' + fmtDay(dates.from).replace(/^\w+, /, '') + ' to ' + fmtDay(dates.to).replace(/^\w+, /, '') : '') + ' · about ' + money(Math.round(base * k * nts * rooms / 10) * 10) + ' (estimate)' }
   const row = (h: Spot & { votes?: Record<string, any> }, rank?: number) => {
     const sh = h.placeId ? stop.shortlist?.[h.placeId] : null
     const mine = !!(s.uid && sh?.votes?.[s.uid] === 'yes')
@@ -171,6 +179,7 @@ export default function StopView({ id }: { id: string }) {
         <button type="button" className="hrow-t" aria-expanded={open} onClick={() => setSel(open ? null : h.placeId || null)}>
           <b>{h.name}</b>
           <span><Rating s={h} />{center && hasPt(h) ? <small>{distText(km(center, h))} from the centre</small> : null}</span>
+          <small className="hrow-est">{stayGuess(h.price)}</small>
         </button>
         {sh && <VoteDots votes={sh.votes} />}
         <button type="button" className={'icon-btn heart' + (mine ? ' on' : '')} aria-pressed={mine} disabled={!s.canEdit || !h.placeId} aria-label={(mine ? 'Take off the shortlist: ' : 'Shortlist ') + h.name} onClick={() => s.toggleShort(stop, h)}><Heart size={18} fill={mine ? 'currentColor' : 'none'} /></button>
@@ -196,6 +205,12 @@ export default function StopView({ id }: { id: string }) {
       </div>
       <Stepper id={id} />
     </header>
+    <p className="stop-facts" data-facts>
+      <span>{stay ? (booked ? 'Stay booked' : 'Stay picked, not booked') : 'No stay yet'}</span>
+      <a href={'#days/' + id} onClick={e => { e.preventDefault(); s.go({ name: 'days', id }); s.setIdeasFor(id) }}>{spotN} {spotN === 1 ? 'spot' : 'spots'}</a>
+      <a href={'#days/' + id} onClick={e => { e.preventDefault(); s.go({ name: 'days', id }) }}>{dayN.filter(n => s.nodesOf(n).some(x => x.chosen.length)).length} of {dayN.length} days planned</a>
+      {peer && <span className="peer"><i aria-hidden />{peer.name} is looking at {stop.city}</span>}
+    </p>
     {(candOf(stop.city) || adv.tone === 'warn') && <p className={'advice ' + adv.tone}>{adv.text}</p>}
     <nav className="seg-nav" aria-label={stop.city}>
       <span className="on" aria-current="page"><BedDouble size={15} aria-hidden />Stay</span>
@@ -249,10 +264,12 @@ export default function StopView({ id }: { id: string }) {
       <ul className="hlist short">{short.map(h => <li key={h.placeId} className={'hrow' + (sel === 's:' + h.placeId ? ' open' : '')} data-short={h.placeId}>
         <div className="hrow-main">
           <button type="button" className="hrow-t" aria-expanded={sel === 's:' + h.placeId} onClick={() => setSel(sel === 's:' + h.placeId ? null : 's:' + h.placeId)}>
-            <b>{h.name}</b><span><Rating s={h} />{h.by ? <small>{s.who(h.by)} added</small> : null}</span>
+            <b>{h.name}</b><span><Rating s={h} />{h.by ? <small className={h.by !== s.uid && !(s.uid && h.votes?.[s.uid]) ? 'sugg' : ''}>{h.by !== s.uid && !(s.uid && h.votes?.[s.uid]) ? s.nameOf(h.by) + ' suggested' : s.who(h.by) + ' added'}</small> : null}</span>
+            <small className="hrow-est">{stayGuess(h.price)}</small>
           </button>
           <VoteDots votes={h.votes} />
           <MiniVote votes={h.votes} label={h.name} onVote={v => s.voteShort(stop, h.placeId!, v)} />
+          <Tapbacks target={'short:' + stop.id + ':' + h.placeId} label={h.name} />
         </div>
         {sel === 's:' + h.placeId && <HotelDetail stop={stop} spot={h} onClose={() => setSel(null)} />}
       </li>)}</ul>
@@ -267,7 +284,7 @@ export default function StopView({ id }: { id: string }) {
       <h3>Day trips from {stop.city}</h3>
       <ul className="sides">
         {(stop.sideTrips || []).map(t => <li key={t} className="on">
-          <span><b>{t}</b><small>{candOf(t)?.sideText || 'Day trip'} · {s.live.filter(p => p.city === t).length} ideas</small></span>
+          <span><b>{t}</b><small>{candOf(t)?.sideText || 'Day trip'} · {s.live.filter(p => p.city === t).length} spots</small></span>
           <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => s.removeCity(t)}>Remove</button>
         </li>)}
         {sideCands.map(c => <li key={c.city}>

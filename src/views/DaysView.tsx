@@ -7,6 +7,9 @@ import type { Pin, Scene } from '../components/LiveMap'
 import Finder from '../components/Finder'
 import { CopyText } from '../components/bits'
 import { MiniVote, Rating, VoteDots } from '../components/ui'
+import { Tapbacks } from '../components/Social'
+import { money } from '../lib/logic'
+import { isPicked } from '../lib/logic'
 import { Field } from '../components/Field'
 import { ONLY_SLOT, slotLabel } from '../lib/expert'
 import { draftDays, paceOf, stayOf } from '../lib/plan'
@@ -87,10 +90,11 @@ function NodeRow({ stop, n, node, from, open }: { stop: Stop; n: number; node: D
       {also.length > 0 && (chosen.length > 0
         ? <p className="also">Also considered: {also.map(x => x.name).join(', ')}</p>
         : <ul className="cands">{also.map(x => <li key={x.key} data-cand={x.key}>
-          <span className="cand-t"><b>{x.name}</b><span><Rating s={x} />{from && hasPt(x) && <small>{walkText(from, x)}</small>}</span></span>
+          <span className="cand-t"><b>{x.name}</b><span>{x.by && x.by !== s.uid && !(s.uid && x.votes?.[s.uid]) && <em className="sugg">{s.nameOf(x.by)} suggested</em>}<Rating s={x} />{from && hasPt(x) && <small>{walkText(from, x)}</small>}</span></span>
           <VoteDots votes={x.votes} />
           <MiniVote votes={x.votes} label={x.name} onVote={v => s.voteCand(n, node.slot, x.key, v)} />
-          <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => s.pickCand(n, node.slot, x.key)}>Pick</button>
+          <Tapbacks target={'cand:d' + n + ':' + node.slot + ':' + x.key} label={x.name} />
+          <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => { s.pickCand(n, node.slot, x.key); s.celebrate('lock') }}>Pick</button>
         </li>)}</ul>)}
       {split.length > 0 && !chosen.length && <p className="tip warn">You two see {split[0].name} differently.</p>}
       {!chosen.length && !also.length && <button type="button" className="node-add" onClick={open}><Plus size={14} aria-hidden />{node.meal ? 'Find a place' : 'Find something to do'}</button>}
@@ -116,6 +120,10 @@ function DayCard({ stop, n, open, toggle }: { stop: Stop; n: number; open: boole
   const chosen = nodes.flatMap(x => x.chosen)
   const pace = paceOf(s.scheduled(n))
   const url = dayMapsUrl(nodes, stay, stop.city)
+  /* What today's picks add to the budget: a typed cost where there is one, otherwise a guess from the price level. */
+  const GUESS = [0, 10, 25, 55, 100]
+  const delta = chosen.reduce((a, x) => a + (Number(x.idea?.cost) > 0 ? Number(x.idea!.cost) : x.price != null ? GUESS[Math.max(0, Math.min(4, x.price))] * s.travelers : 0), 0)
+  const guessed = chosen.some(x => !(Number(x.idea?.cost) > 0) && x.price != null && x.price > 0)
   const l = arriving ? s.legInfo(prev, stop) : null
   const hotelPt = stay && hasPt(stay) ? { lat: stay.lat, lng: stay.lng, name: stay.name } : null
   /* Each spot's walk is measured from the one before it, starting at the hotel. */
@@ -150,6 +158,7 @@ function DayCard({ stop, n, open, toggle }: { stop: Stop; n: number; open: boole
       </ol>
       {flightOut && <FlightRow f={flightOut} kind="out" />}
       {pace.level !== 'easy' && <p className={'pace ' + pace.level}>{pace.text}</p>}
+      {delta > 0 && <p className="day-cost" data-day-cost>These picks add about <b>{money(delta)}</b> to the budget{guessed ? ' (estimate)' : ''}.</p>}
       <div className="dayc-f">
         {url && <a className="btn sm" href={url} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden />Open this day in Google Maps</a>}
         <label className="fl wide">Notes for the day
@@ -197,16 +206,17 @@ export default function DaysView({ id, day }: { id: string; day?: number }) {
   if (!stop) return <section className="canvas-page"><a className="back" href="#trip" onClick={e => { e.preventDefault(); s.go({ name: 'trip' }) }}><ArrowLeft size={16} aria-hidden />The trip</a><div className="empty"><p>{s.loading ? 'Loading…' : 'That stop isn’t on the route any more.'}</p></div></section>
   const ideas = s.placesOfStop(id)
   const toVote = s.uid ? ideas.filter(p => !p.votes?.[s.uid!]).length : 0
+  const wanted = ideas.filter(p => isPicked(p)).length
   const ruleDraft = () => {
     const items = draftDays(stop, dayNs, s.live, s.weekdayOf, s.stops[s.stops.length - 1]?.id === id)
-    if (!items.length) { s.notify('Nothing to place yet. Say yes to a few ideas first.'); s.setIdeasFor(id); return }
+    if (!items.length) { s.notify('Nothing to place yet. Say yes to a few spots first.'); s.setIdeasFor(id); return }
     s.setDraft({ stopId: id, items, by: 'rules' })
   }
   const toggle = (n: number) => { setOpen(o => (o.includes(n) ? o.filter(x => x !== n) : [...o, n])); setActive(n) }
 
   return <section className="canvas-page days-page">
     <div className="crumbs">
-      <a className="back" href="#trip" onClick={e => { e.preventDefault(); s.go({ name: 'trip' }) }}><ArrowLeft size={16} aria-hidden />The trip</a>
+      <a className="back" href="#trip" onClick={e => { e.preventDefault(); s.go({ name: 'trip' }) }}><ArrowLeft size={16} aria-hidden />Map</a>
     </div>
     <nav className="stabs" aria-label="Stops">
       {s.stops.map((st, i) => { const d = s.stopDates(st.id); const peer = s.peers.find(p => !p.you && p.stop === st.id); return <a key={st.id} href={'#days/' + st.id} className={st.id === id ? 'on' : ''} aria-current={st.id === id ? 'page' : undefined} onClick={e => { e.preventDefault(); s.go({ name: 'days', id: st.id }, false) }}>
@@ -220,9 +230,16 @@ export default function DaysView({ id, day }: { id: string; day?: number }) {
         <span className="on" aria-current="page"><CalendarRange size={15} aria-hidden />Your days</span>
       </nav>
       <span className="days-acts">
-        <button type="button" className="btn sm" onClick={() => s.setIdeasFor(id)}><Lightbulb size={14} aria-hidden />Ideas{ideas.length ? ' (' + ideas.length + ')' : ''}{toVote > 0 && <span className="badge">{toVote}</span>}</button>
         <button type="button" className="btn sm" disabled={!s.canEdit} onClick={ruleDraft}>Draft these days</button>
       </span>
+    </div>
+    <div className="spots-strip" data-spots>
+      <button type="button" className="spots-main" onClick={() => s.setIdeasFor(id)} aria-label={'Spots in ' + stop.city}>
+        <Lightbulb size={18} aria-hidden />
+        <span><b>Spots in {stop.city}</b><small>{ideas.length ? ideas.length + ' saved' + (wanted ? ' · ' + wanted + ' you both want' : '') : 'Nothing saved here yet'}</small></span>
+      </button>
+      {toVote > 0 && <button type="button" className="btn pri sm" onClick={() => s.setDeck({ stop: id })}>{toVote} to vote on</button>}
+      <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => s.setCapture({ city: stop.city })}><Plus size={14} aria-hidden />Save a spot</button>
     </div>
     <DraftPreview stop={stop} />
     {!dayNs.length && <div className="empty"><p>No days here yet. Give {stop.city} a night on the trip page.</p></div>}

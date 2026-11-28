@@ -25,9 +25,7 @@ export function dayNodes(scheduled: Place[], day: Day | undefined, places: Recor
     return { slot: sl.id, label: sl.label, meal: !!sl.meal, chosen, also }
   })
 }
-/* A stable key for a candidate, so the same place added twice lands on the same entry. */
-export const candKey = (s: { placeId?: string; ideaId?: string; name: string }) =>
-  (s.ideaId ? 'i_' + s.ideaId : s.placeId ? 'g_' + s.placeId : 'n_' + s.name.toLowerCase()).replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 80)
+export { candKey, fnv8 } from './keys'
 
 /* A day's spots in order, for a directions link. */
 export function dayPath(nodes: DayNode[]): NodeSpot[] { return nodes.flatMap(n => n.chosen) }

@@ -47,7 +47,7 @@ export function FoundCard({ found, onClose }: { found: Found; onClose: () => voi
   const saveIdea = async () => {
     const city = found.region ? sp.name : near?.st.city || 'Somewhere'
     const id = await s.addPlace({ name: sp.name, city, type: found.region ? 'Day trip' : kindOf(sp), spot: sp })
-    if (id) s.notify(near && !found.region ? 'Saved as an idea in ' + near.st.city + ', with your yes.' : 'Saved as an idea, with your yes.', () => { void s.erase('places/' + id) })
+    if (id) s.notify(near && !found.region ? 'Saved as a spot in ' + near.st.city + ', with your yes.' : 'Saved as a spot, with your yes.', () => { void s.erase('places/' + id) })
     onClose()
   }
   return <div className="found" role="region" aria-label={sp.name}>
@@ -59,9 +59,9 @@ export function FoundCard({ found, onClose }: { found: Found; onClose: () => voi
     {on ? <div className="found-b"><button type="button" className="btn pri" onClick={() => { s.go({ name: 'stop', id: on.id }); onClose() }}>{on.city} is Place {s.stops.indexOf(on) + 1}. Open it</button></div>
       : found.region ? <div className="found-b">
         <button type="button" className="btn pri" disabled={!s.canEdit} onClick={addStop}><Plus size={15} aria-hidden />Add {sp.name} to the trip</button>
-        <button type="button" className="btn" disabled={!s.canEdit} onClick={saveIdea}>Save as an idea</button>
+        <button type="button" className="btn" disabled={!s.canEdit} onClick={saveIdea}>Save as a spot</button>
       </div> : <div className="found-b">
-        <button type="button" className="btn pri" disabled={!s.canEdit} onClick={saveIdea}>Save as an idea{near ? ' in ' + near.st.city : ''}</button>
+        <button type="button" className="btn pri" disabled={!s.canEdit} onClick={saveIdea}>Save as a spot{near ? ' in ' + near.st.city : ''}</button>
         <button type="button" className="btn" disabled={!s.canEdit} onClick={addStop}>Make it a stop</button>
       </div>}
   </div>
@@ -118,7 +118,7 @@ export default function PlaceSearch({ onFound }: { onFound: (f: Found | null) =>
     </label>
     {open && dq.length >= 2 && <div className="psearch-pop" id="psearch-list" role="listbox">
       {g ? (list.length ? list.map((x, i) => <button key={x.placeId} type="button" role="option" aria-selected={i === hi} className={'ps-row' + (i === hi ? ' hi' : '')} onMouseEnter={() => setHi(i)} onClick={() => pick(x)}>
-        <MapPin size={16} aria-hidden /><span><b>{x.main}</b><small>{x.secondary}</small></span>{!isRegion(x) && <em>Idea</em>}
+        <MapPin size={16} aria-hidden /><span><b>{x.main}</b><small>{x.secondary}</small></span>{!isRegion(x) && <em>Spot</em>}
       </button>) : <p className="af-hint">{busy ? 'Searching…' : 'Nothing found for that. Try a city or a region.'}</p>)
         : <>
           {local.map((c, i) => <button key={c.city} type="button" role="option" aria-selected={i === hi} className={'ps-row' + (i === hi ? ' hi' : '')} onMouseEnter={() => setHi(i)} onClick={() => addTyped(c.city)}>

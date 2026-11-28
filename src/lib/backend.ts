@@ -114,6 +114,7 @@ export function createBackend(o: BackendOpts) {
   const colL = new Set<{ q: Query; fn: (s: any) => void; err?: (e: any) => void }>()
   const statusL = new Set<(s: Status) => void>()
   const peersL = new Set<(p: PeerState[]) => void>()
+  const remoteL = new Set<(r: Row) => void>()
   let status: Status = 'loading'
   let loaded = false          // we have something to show (from the database or the saved copy)
   let fresh = false           // the database has answered at least once
@@ -251,7 +252,7 @@ export function createBackend(o: BackendOpts) {
             base.delete(p); touch(p)
           }
         }
-        for (const r of rows) applyRow(r, !wasFresh)
+        for (const r of rows) { const took = applyRow(r, !wasFresh); if (took && wasFresh && r.updated_by && r.updated_by !== o.by()) remoteL.forEach(fn => { try { fn(r) } catch { /* listener's problem */ } }) }
         fresh = true
         if (!loaded || !wasFresh) { loaded = true; touchAll() }
       } catch (e: any) {
@@ -275,7 +276,7 @@ export function createBackend(o: BackendOpts) {
     try {
       channel = client.channel(name, { config: { broadcast: { self: true }, presence: { key: o.by() || 'guest-' + Math.random().toString(36).slice(2, 8) } } })
       channel
-        .on('broadcast', { event: 'doc' }, (msg: any) => { const p = msg?.payload ?? msg; if (isObj(p) && typeof p.path === 'string') applyRow(p as Row) })
+        .on('broadcast', { event: 'doc' }, (msg: any) => { const p = msg?.payload ?? msg; if (isObj(p) && typeof p.path === 'string') { const took = applyRow(p as Row); if (took && p.updated_by && p.updated_by !== o.by()) remoteL.forEach(fn => { try { fn(p as Row) } catch { /* listener's problem */ } }) } })
         .on('presence', { event: 'sync' }, () => emitPeers())
         .subscribe((st: string) => {
           if (closed) return
@@ -314,7 +315,7 @@ export function createBackend(o: BackendOpts) {
     const run = async () => {
       try {
         if (kind === 'delete') {
-          await call('delete_doc', { p_path: path })
+          await call('delete_doc', { p_path: path, p_by: o.by() })
           /* Our own delete: take it off the screen now. The database's broadcast brings the real time and version. */
           const cur = base.get(path)
           applyRow({ path, data: null, version: (cur?.version || 0) + 1, updated_at: '', deleted: true, local: true }, true)
@@ -406,7 +407,15 @@ export function createBackend(o: BackendOpts) {
     onStatus(fn: (s: Status) => void) { statusL.add(fn); return () => { statusL.delete(fn) } },
     refresh,
     retry: () => refresh(true),
+    /* The other trip functions (activity, push subscriptions), with the same error handling as reads and writes. */
+    rpc: (fn: string, args: Record<string, any> = {}) => call(fn, args),
+    /* The newest time the database has stamped on anything we've seen, in ms. Never this device's clock. */
+    serverAt: () => at(since),
+    /* Someone else's change just arrived live. */
+    onRemote(fn: (r: Row) => void) { remoteL.add(fn); return () => { remoteL.delete(fn) } },
     pending: () => [...ops.values()].reduce((n, l) => n + l.length, 0),
+    /* Every doc as it looks right now, for copying a trip. */
+    all: () => Object.fromEntries([...paths()].map(p => [p, view(p)]).filter(([, d]) => d !== undefined)) as Record<string, Record<string, any>>,
     presence: {
       track(state: PeerState) { myPresence = state; if (channel && chanUp) return Promise.resolve(channel.track(state)).catch(() => {}); return Promise.resolve() },
       onPeers(fn: (p: PeerState[]) => void) { peersL.add(fn); emitPeers(); return () => { peersL.delete(fn) } },

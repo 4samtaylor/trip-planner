@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Copy, LogOut, Plus, X } from 'lucide-react'
+import { Copy, Layers, LogOut, Plus, X } from 'lucide-react'
+import { Tapbacks, Thread } from './Social'
+import { useFocusTrap } from '../lib/focus'
+import { PushSetting } from './Push'
 import { useStore } from '../store'
-import Book, { Checklist } from '../views/Book'
+import { Checklist } from '../views/Book'
 import { checkPlan } from '../lib/checks'
 import { ALIASES, CANDS, PLACE_TIP, SLOTS, normSlot, slotLabel } from '../lib/expert'
 import { TYPES, closureNote } from '../lib/rules'
@@ -23,15 +26,45 @@ export function Sheet({ title, sub, onClose, children, narrow }: { title: string
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', key)
-    const prev = document.activeElement as HTMLElement | null
-    ref.current?.focus()
-    return () => { document.removeEventListener('keydown', key); try { prev?.focus?.() } catch { /* gone */ } }
+    return () => { document.removeEventListener('keydown', key) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  useFocusTrap(ref)
+  /* On a phone the sheet follows your thumb. Let go past a third of the way, or with a flick, and it leaves. */
+  const drag = useRef<{ y: number; t: number; last: number; lastT: number; v: number } | null>(null)
+  const phone = () => { try { return matchMedia('(max-width: 640px)').matches } catch { return false } }
+  const down = (e: React.PointerEvent) => {
+    if (!phone() || (e.target as HTMLElement).closest('button,a,input,select,textarea')) return
+    drag.current = { y: e.clientY, t: e.timeStamp, last: e.clientY, lastT: e.timeStamp, v: 0 }
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* fine */ }
+    ref.current?.classList.add('dragging'); ref.current?.classList.remove('settle')
+  }
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current, el = ref.current
+    if (!d || !el) return
+    const dy = Math.max(0, e.clientY - d.y)
+    const dt = Math.max(1, e.timeStamp - d.lastT)
+    d.v = 0.7 * d.v + 0.3 * ((e.clientY - d.last) / dt); d.last = e.clientY; d.lastT = e.timeStamp
+    el.style.transform = `translateY(${dy}px)`
+    const dim = el.previousElementSibling as HTMLElement | null
+    if (dim) dim.style.opacity = String(Math.max(0.2, 1 - dy / (el.offsetHeight || 600)))
+  }
+  const up = (e: React.PointerEvent) => {
+    const d = drag.current, el = ref.current
+    drag.current = null
+    if (!d || !el) return
+    el.classList.remove('dragging')
+    const dy = Math.max(0, e.clientY - d.y)
+    const dim = el.previousElementSibling as HTMLElement | null
+    if (dy > el.offsetHeight * 0.33 || (d.v > 0.6 && dy > 24)) { el.classList.add('out'); if (dim) dim.style.opacity = '0'; setTimeout(onClose, 190) }
+    else { el.classList.add('settle'); el.style.transform = ''; if (dim) dim.style.opacity = '' }
+  }
+  const grab = { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up }
   return <div className="sheet-wrap">
     <div className="sheet-dim" onClick={onClose} aria-hidden />
-    <div className={'sheet' + (narrow ? ' narrow' : '')} role="region" aria-label={title} tabIndex={-1} ref={ref}>
-      <header className="sheet-h">
+    <div className={'sheet' + (narrow ? ' narrow' : '')} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
+      <div className="sheet-grab" aria-hidden {...grab} />
+      <header className="sheet-h" {...grab}>
         <div><h2>{title}</h2>{sub && <p>{sub}</p>}</div>
         <button type="button" className="icon-btn" aria-label={'Close ' + title} onClick={onClose}><X size={20} /></button>
       </header>
@@ -40,14 +73,11 @@ export function Sheet({ title, sub, onClose, children, narrow }: { title: string
   </div>
 }
 
-export function BookSheet() {
-  const s = useStore()
-  return <Sheet title="Bookings and money" sub="What to book, who has it, and what it costs." onClose={s.closeSheet}><Book /></Sheet>
-}
-
+/* Before you go: the to-dos and the packing list, in one place. */
 export function PackSheet() {
   const s = useStore()
-  return <Sheet title="Pack list" sub={s.daysToGo != null && s.daysToGo > 0 ? s.daysToGo + ' days to go.' : undefined} onClose={s.closeSheet} narrow>
+  return <Sheet title="Before you go" sub={s.daysToGo != null && s.daysToGo > 0 ? s.daysToGo + ' days to go.' : undefined} onClose={s.closeSheet} narrow>
+    <Checklist group="To do" />
     <Checklist group="Pack" />
     <section className="panel note"><p>Pack light. You’ll carry your bag up station stairs more often than you think. Slip-on shoes save time wherever shoes come off.</p></section>
   </Sheet>
@@ -94,6 +124,7 @@ export function SettingsSheet() {
       <div className="set-air"><span className="fl-t">Home airport</span><AirportField label="Home airport" value={s.me?.homeAirport || ''} onPick={c => { if (s.uid) void s.setPerson(s.uid, { homeAirport: c }) }} /></div>
       <label className="fl">Trip name<Field value={s.trip.name || ''} ro={!s.canEdit} placeholder="Our trip" label="Trip name" onSave={v => { void s.setTrip({ name: v.trim().slice(0, 60) || null } as any) }} /></label>
     </section>
+    <PushSetting />
     <section className="panel set">
       <h3>Google Maps</h3>
       <p className="g-sub">{s.maps.status === 'ready' ? 'The live map and search are on.' : s.maps.status === 'error' ? 'Google didn’t accept this key. Check that Maps JavaScript API and Places API (New) are enabled and the key allows this site.' : 'Add a Google Maps key to see the live map and search. Everything else works without one.'}</p>
@@ -166,15 +197,19 @@ function PlaceRow({ p, stop, dayNs }: { p: Place; stop: Stop; dayNs: number[] })
   const s = useStore()
   const [open, setOpen] = useState(false)
   const onDay = p.day && dayNs.includes(p.day) ? p.day : null
+  /* Someone else put this forward and you haven't answered yet. */
+  const by = p.by || (Object.entries(p.votes || {}).filter(([, v]) => v === 'yes').length === 1 ? Object.entries(p.votes || {}).find(([, v]) => v === 'yes')![0] : '')
+  const suggester = by && by !== s.uid && !voteOf(p, s.uid) ? by : ''
   return <li className={'prow' + (open ? ' open' : '')} data-id={p.id}>
     <div className="prow-main">
       <Dots p={p} />
       <button type="button" className="prow-name" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <b>{s.isNew(p) && <i className="newdot" />}{p.name}</b>
-        <span>{p.city !== stop.city ? p.city + ' · ' : ''}{p.type}{onDay ? ' · Day ' + onDay + ', ' + slotLabel(normSlot(p.slot)).toLowerCase() : ''}</span>
+        <b>{s.isNew(p, 'days') && <i className="newdot" />}{p.name}</b>
+        <span>{suggester ? <em className="sugg">{s.nameOf(suggester)} suggested</em> : null}{suggester ? ' · ' : ''}{p.city !== stop.city ? p.city + ' · ' : ''}{p.type}{onDay ? ' · Day ' + onDay + ', ' + slotLabel(normSlot(p.slot)).toLowerCase() : ''}</span>
       </button>
       <VoteSeg p={p} />
       <StarBtn p={p} />
+      <Tapbacks target={'place:' + p.id} label={p.name} />
     </div>
     {open && <div className="prow-more">
       {p.note && <p>{p.note}</p>}
@@ -182,6 +217,7 @@ function PlaceRow({ p, stop, dayNs }: { p: Place; stop: Stop; dayNs: number[] })
       {PLACE_TIP[p.id] && <p className="tip">{PLACE_TIP[p.id]}</p>}
       {closureNote(p.id) && <p className="tip warn">{closureNote(p.id)}</p>}
       <p className="prow-meta"><FriendLine p={p} /><PlaceLinks p={p} /></p>
+      <Thread target={'place:' + p.id} />
       <div className="prow-acts">
         {dayNs.length > 0 && <label className="mini-sel">Put on
           <select value={onDay ? onDay + ':' + normSlot(p.slot) : ''} disabled={!s.canEdit} aria-label={'Day and time for ' + p.name}
@@ -204,16 +240,20 @@ export function IdeasSheet() {
   const dayNs = s.daysOfStop(stop.id)
   const fname = s.friend ? s.nameOf(s.friend) : 'your friend'
   const LABEL: Record<Grp, string> = { mine: 'For you to vote on', both: 'Both want', talk: 'Talk about', one: 'One of you', wait: 'Waiting on ' + fname, maybe: 'Maybe', out: 'Passed' }
-  return <Sheet title={'Ideas for ' + stop.city} sub="Vote yes, maybe or pass. Star up to 3 must-haves. Put any of them on a day." onClose={close}>
-    <div className="g-actions ideas-top"><button type="button" className="btn pri" disabled={!s.canEdit} onClick={() => s.setCapture({ city: stop.city })}><Plus size={15} aria-hidden />Add an idea</button></div>
-    {!all.length && <div className="empty"><p>No ideas for {stop.city} yet. Add the first one, or find spots from any part of a day.</p></div>}
+  const mineN = all.filter(p => groupOf(p, s.uid, s.friend) === 'mine').length
+  return <Sheet title={'Spots in ' + stop.city} sub="Vote yes, maybe or pass. Star up to 3 must-haves. Put any of them on a day." onClose={close}>
+    <div className="g-actions ideas-top">
+      {mineN > 0 && <button type="button" className="btn pri" disabled={!s.canEdit} onClick={() => { close(); s.setDeck({ stop: stop.id }) }}><Layers size={15} aria-hidden />Vote on {mineN} {mineN === 1 ? 'spot' : 'spots'}</button>}
+      <button type="button" className={'btn' + (mineN ? '' : ' pri')} disabled={!s.canEdit} onClick={() => s.setCapture({ city: stop.city })}><Plus size={15} aria-hidden />Save a spot</button>
+    </div>
+    {!all.length && <div className="empty"><p>No spots in {stop.city} yet. Save the first one, or find places from any part of a day.</p></div>}
     {GROUPS.map(g => {
       const rows = all.filter(p => groupOf(p, s.uid, s.friend) === g)
       if (!rows.length) return null
       const hide = g === 'out' && !showOut
       return <div key={g} className={'pgroup ' + g} data-group={g}>
         <h4>{g === 'out' ? <button type="button" className="link" aria-expanded={showOut} onClick={() => setShowOut(!showOut)}>{LABEL[g]} ({rows.length})</button> : <>{LABEL[g]} <span>{rows.length}</span></>}</h4>
-        {g === 'talk' && <p className="g-sub small">One of you said yes, the other passed.</p>}
+        {g === 'talk' && <p className="g-sub small">One of you said yes, the other passed. Talk about it.</p>}
         {!hide && <ul className="plist">{rows.map(p => <PlaceRow key={p.id} p={p} stop={stop} dayNs={dayNs} />)}</ul>}
       </div>
     })}
@@ -248,12 +288,12 @@ export function Capture() {
     setBusy(false)
     if (!id) return
     const on = routeCities.some(c => c.toLowerCase() === final.toLowerCase())
-    s.notify(final === 'Somewhere' ? 'Saved, with your yes. It’ll wait until it has a place.' : 'Filed under ' + final + ', with your yes.' + (s.stops.length && !on ? ' ' + final + ' isn’t on the route yet.' : ''), () => { void s.removeDoc('places', { id }, name.trim()) })
+    s.notify(final === 'Somewhere' ? 'Saved, with your yes. It’ll wait until it has a city.' : 'Filed under ' + final + ', with your yes.' + (s.stops.length && !on ? ' ' + final + ' isn’t on the route yet.' : ''), () => { void s.removeDoc('places', { id }, name.trim()) })
     close()
   }
-  return <Sheet title="Add an idea" sub="A café, a view, a shop. We’ll file it in the right place." onClose={close} narrow>
+  return <Sheet title="Save a spot" sub="A café, a view, a bar, an onsen. We’ll file it in the right city." onClose={close} narrow>
     <form className="capture" onSubmit={save}>
-      <label className="fl">What is it?<input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Cafe Mai:lish" autoFocus maxLength={120} /></label>
+      <label className="fl">Name, or paste a link<input value={name} onChange={e => { const v = e.target.value; if (/^https:\/\/\S+$/.test(v.trim()) && !url) { setUrl(v.trim()); setName('') } else setName(v) }} placeholder="e.g. Cafe Mai:lish" autoFocus maxLength={300} /></label>
       {dupe && <p className="tip warn">{dupe.name} is already on the list, in {dupe.city}.</p>}
       <label className="fl">Link (optional)<input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" inputMode="url" /></label>
       {badUrl && <p className="tip warn">Links need to start with https://</p>}
@@ -271,7 +311,7 @@ export function Capture() {
       </div>
       <label className="fl">Kind<select value={type} onChange={e => setType(e.target.value)}>{TYPES.slice(0, 9).map(t => <option key={t}>{t}</option>)}</select></label>
       <label className="fl">Why (optional)<input value={note} onChange={e => setNote(e.target.value)} placeholder="One line so you both remember" maxLength={300} /></label>
-      <div className="g-actions"><button className="btn pri" disabled={!name.trim() || busy || badUrl || !s.canEdit}>Save idea</button><button type="button" className="btn" onClick={close}>Cancel</button></div>
+      <div className="g-actions"><button className="btn pri" disabled={!name.trim() || busy || badUrl || !s.canEdit}>Save spot</button><button type="button" className="btn" onClick={close}>Cancel</button></div>
     </form>
   </Sheet>
 }

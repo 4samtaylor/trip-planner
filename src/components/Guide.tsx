@@ -26,12 +26,10 @@ const WHY: Partial<Record<Step['kind'], string>> = {
 export function useSteps(s: Store) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const steps = useMemo(() => buildSteps(s), [s.trip, s.stops, s.live, s.days, s.splits, s.later, s.bookRows, s.uid, s.avail, s.placed, s.nDays, s.datesSure, s.exactDates, s.flights, s.legs, s.bookings])
-  const news = s.activity.filter(a => a.fresh)
-  const live = s.activity.filter(a => a.live)
   const focused = s.focus ? steps.find(x => x.id === s.focus) || null : null
   const global = nextStep(steps)
   /* Zoomed into a stop, the guide talks about that stop: its stay on the stay page, its days on the days page. */
-  const hereId = s.view.name === 'trip' ? undefined : s.view.id
+  const hereId = s.view.name === 'stop' || s.view.name === 'days' ? s.view.id || undefined : undefined
   const want = s.view.name === 'days' ? 'days' : 'stay'
   const local = hereId ? steps.find(x => x.stopId === hereId && x.status === 'todo' && (x.kind === want || (want === 'days' && x.kind === 'talk'))) || null : null
   /* Once a question is on screen it stays until you answer or skip it. Someone else's edit never swaps it out from under you. */
@@ -40,18 +38,17 @@ export function useSteps(s: Store) {
   const cur = focused || local || held || global
   useEffect(() => { if (!hereId) stick.current = !focused && cur ? cur.id : stick.current }, [cur?.id, hereId, focused]) // eslint-disable-line react-hooks/exhaustive-deps
   const hereStop = hereId ? s.stopMap[hereId] : undefined
-  return { steps, cur, news, live, focused: !!focused, global, isLocal: !focused && !!local, settled: !focused && !local && hereStop ? hereStop : null }
+  return { steps, cur, focused: !!focused, global, isLocal: !focused && !!local, settled: !focused && !local && hereStop ? hereStop : null }
 }
 
 export default function Guide() {
   const s = useStore()
-  const { steps, cur: curAny, news, live, global, isLocal, settled } = useSteps(s)
+  const { steps, cur: curAny, global, isLocal, settled } = useSteps(s)
   /* On a stop with nothing left to ask, say so instead of talking about somewhere else. */
   const cur = settled ? null : curAny
   const [why, setWhy] = useState(false)
   const [showSkipped, setShowSkipped] = useState(false)
-  const [showLive, setShowLive] = useState(false)
-  const showNews = news.length > 0 && !s.focus
+  const showNews = false
   const chNow = showNews ? 0 : cur?.ch || 10
   const skippedCh = CHAPTERS.map((_, i) => i + 1).filter(c => s.trip.guide?.[chKey(c)] === 'skipped' && steps.some(x => x.ch === c && x.status === 'skipped'))
   const skippedSteps = steps.filter(x => x.status === 'skipped' && !skippedCh.includes(x.ch))
@@ -69,7 +66,6 @@ export default function Guide() {
   const canSkipCh = !!cur && cur.status === 'todo' && (cur.ch === 4 || cur.ch === 5 || cur.ch === 1) && chSteps.filter(x => x.status === 'todo').length > (cur.ch === 5 ? 0 : 1)
   const chWord = cur ? (cur.ch === 5 ? 'Skip to booking' : 'Skip ' + CHAPTERS[cur.ch - 1].toLowerCase()) : ''
   const due = !s.datesSure ? undefined : s.bookRows.filter(r => !r.booked && r.days != null && (r.tone === 'late' || r.tone === 'open' || (r.tone === 'soon' && r.days <= 7)))[0]
-  const liveBy = [...new Set(live.map(a => a.by))]
 
   /* A new question starts at its top, takes focus if you were already in the guide, and is announced. */
   const body = useRef<HTMLDivElement>(null), aside = useRef<HTMLElement>(null), head = useRef<HTMLHeadingElement>(null)
@@ -110,25 +106,11 @@ export default function Guide() {
         })}
       </nav>
 
-      {live.length > 0 && !showNews && <div className="live">
-        <button type="button" className="live-chip" aria-expanded={showLive} onClick={() => setShowLive(!showLive)}><i aria-hidden />{live.length} new from {liveBy.map(id => s.nameOf(id)).join(' and ')}</button>
-        {showLive && <div className="live-list">
-          <ul className="news">{live.slice(0, 5).map(a => <li key={a.key}><b>{s.nameOf(a.by)}</b> {a.text} <span className="muted">· {s.ago(a.at)}</span></li>)}</ul>
-          <button type="button" className="link" onClick={() => { s.seeLive(); setShowLive(false) }}>Got it</button>
-        </div>}
-      </div>}
-
       {due && !showNews && cur?.kind !== 'book' && <button type="button" className={'due ' + due.tone} onClick={() => s.openSheet('book')}>
         <b>{due.item}</b> {due.tone === 'late' ? 'is past its book-by date' : due.tone === 'open' ? 'is open to book now' : due.kind === 'opens' ? 'opens ' + due.countdown : 'is due ' + due.countdown}. {due.owner ? s.who(due.owner) + (due.owner === s.uid ? ' have it.' : ' has it.') : 'Nobody has it yet.'}
       </button>}
 
-      {showNews ? <div className="g-step" key="news">
-        <p className="g-kicker">Welcome back</p>
-        <h2 tabIndex={-1} ref={head}>Since you last looked</h2>
-        <ul className="news">{news.slice(0, 5).map(a => <li key={a.key}><b>{s.nameOf(a.by)}</b> {a.text} <span className="muted">· {s.ago(a.at)}</span></li>)}</ul>
-        <div className="g-actions"><button type="button" className="btn pri" onClick={() => s.catchUp()}>Got it</button></div>
-      </div>
-      : cur ? <div className="g-step" key={cur.id} data-step={cur.id}>
+      {cur ? <div className="g-step" key={cur.id} data-step={cur.id}>
         <p className="g-kicker">{CHAPTERS[cur.ch - 1]}{chSteps.length > 1 ? ' · ' + (chSteps.findIndex(x => x.id === cur.id) + 1) + ' of ' + chSteps.length : ''}{cur.status === 'done' ? ' · done' : cur.status === 'skipped' ? ' · skipped' : ''}</p>
         <h2 tabIndex={-1} ref={head}>{cur.title}</h2>
         {deep && cur.note && (firstOfCh || isLocal) && <p className="g-note"><span>{cur.note}</span></p>}
@@ -271,7 +253,7 @@ function PlacesStep({ advance }: P) {
           const n = ideas(c.city)
           return <Opt key={c.city} title={c.city} meta={sideOf(c.city) ? 'Day trip from ' + sideOf(c.city)!.city : c.nightsText} sub={c.vibe + '. Best for: ' + c.best.charAt(0).toLowerCase() + c.best.slice(1) + '.'}
             pick={!built && coreCities.includes(c.city)} on={on} disabled={!s.canEdit} onClick={() => toggle(c.city)}>
-            <span className="opt-x">{n > 0 && <span>{n} {n === 1 ? 'idea' : 'ideas'} on your list</span>}</span>
+            <span className="opt-x">{n > 0 && <span>{n} {n === 1 ? 'spot' : 'spots'} on your list</span>}</span>
           </Opt>
         })}
       </div>
@@ -401,7 +383,7 @@ function DaysStep({ step, advance }: P & { step: Step }) {
   const canDraft = draftDays(st, ds, s.live, s.weekdayOf, st.id === s.stops[s.stops.length - 1]?.id).length > 0
   const run = () => {
     const items = draftDays(st, ds, s.live, s.weekdayOf, st.id === s.stops[s.stops.length - 1]?.id)
-    if (!items.length) { s.notify('Nothing to place yet. Say yes to a few ideas first.'); return }
+    if (!items.length) { s.notify('Nothing to place yet. Say yes to a few spots first.'); return }
     s.setDraft({ stopId: st.id, items, by: 'rules' })
     s.go({ name: 'days', id: st.id })
   }
@@ -414,7 +396,7 @@ function DaysStep({ step, advance }: P & { step: Step }) {
     </ul>
     <div className="g-actions">
       {!here && <button type="button" className="btn pri" onClick={() => s.go({ name: 'days', id: st.id })}>Open your days in {st.city}</button>}
-      {left > 0 && <button type="button" className={'btn' + (here ? ' pri' : '')} onClick={() => s.setIdeasFor(st.id)}>Vote on {left} {left === 1 ? 'idea' : 'ideas'}</button>}
+      {left > 0 && <button type="button" className={'btn' + (here ? ' pri' : '')} onClick={() => s.setIdeasFor(st.id)}>Vote on {left} {left === 1 ? 'spot' : 'spots'}</button>}
       {canDraft && <button type="button" className="btn" disabled={!s.canEdit} onClick={run}>Draft these days</button>}
       <button type="button" className="btn quiet" disabled={!s.canEdit} onClick={() => { s.mark(step.id, 'done'); advance(); if (here) s.go({ name: 'trip' }) }}>Done with {st.city}</button>
     </div>

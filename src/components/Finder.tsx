@@ -56,6 +56,12 @@ export default function Finder({ stop, day, slot, onPins }: { stop: Stop; day: n
   const nodes = s.nodesOf(day)
   const node = nodes.find(n => n.slot === slot)!
   const stay = stayOf(stop)
+  /* What sits either side of this part of the day, so you can pick with the rest of the day in mind. */
+  const around = useMemo(() => {
+    const i = nodes.findIndex(n => n.slot === slot)
+    const say = (n?: typeof nodes[number]) => (n && n.chosen.length ? n.label.toLowerCase() + ' at ' + n.chosen[0].name : '')
+    return { before: say(nodes.slice(0, i).reverse().find(n => n.chosen.length)), after: say(nodes.slice(i + 1).find(n => n.chosen.length)) }
+  }, [nodes, slot])
   /* Start from where you'll be: the spot before this one, or the hotel, or the middle of town. */
   const anchor = useMemo(() => {
     const before = nodes.slice(0, SLOTS.findIndex(x => x.id === slot)).reverse().flatMap(n => n.chosen.slice().reverse()).find(hasPt)
@@ -101,7 +107,7 @@ export default function Finder({ stop, day, slot, onPins }: { stop: Stop; day: n
     if (stay && hasPt(stay)) pins.push({ id: 'hotel', kind: 'hotel', lat: stay.lat, lng: stay.lng, title: 'Your hotel: ' + stay.name })
     if (anchor && !anchor.hotel) pins.push({ id: 'anchor', kind: anchor.name.startsWith('the centre') ? 'stop' : 'spot', lat: anchor.pt.lat, lng: anchor.pt.lng, title: anchor.name, label: anchor.name.startsWith('the centre') ? '•' : undefined })
     sorted.forEach((x, i) => { if (hasPt(x)) pins.push({ id: 'r:' + x.placeId, kind: 'result', lat: x.lat, lng: x.lng, label: String(i + 1), title: x.name, active: sel === x.placeId, onClick: () => setSel(x.placeId || null) }) })
-    ideas.forEach(p => { if (hasPt(p)) pins.push({ id: 'i:' + p.id, kind: 'idea', lat: p.lat, lng: p.lng, title: p.name + ', from your ideas' }) })
+    ideas.forEach(p => { if (hasPt(p)) pins.push({ id: 'i:' + p.id, kind: 'idea', lat: p.lat, lng: p.lng, title: p.name + ', from your spots' }) })
     onPins({ key: 'find:' + day + slot + aKey + radius + (chip?.label || '') + asked + (list ? list.length : 'x'), pins, center: anchor?.pt })
   }, [sig, aKey, stay?.placeId, ideas.length, radius]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onPins(null), []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -123,6 +129,7 @@ export default function Finder({ stop, day, slot, onPins }: { stop: Stop; day: n
       <button type="button" className="icon-btn" aria-label="Close the spot finder" onClick={() => s.setFinder(null)}><X size={20} /></button>
     </header>
     <div className="finder-b">
+      {(around.before || around.after) && <p className="finder-around" data-around>{around.before ? 'After ' + around.before : ''}{around.before && around.after ? ' · ' : ''}{around.after ? 'Before ' + around.after : ''}</p>}
       {anchor && <p className="finder-from">{anchor.hotel ? <BedDouble size={15} aria-hidden /> : <MapPin size={15} aria-hidden />}<span>{anchor.hotel ? 'From your hotel, ' + anchor.name : 'From ' + anchor.name}</span></p>}
 
       {(node.chosen.length > 0 || node.also.length > 0) && <section className="finder-sec" aria-label="On this slot now">
@@ -140,8 +147,8 @@ export default function Finder({ stop, day, slot, onPins }: { stop: Stop; day: n
         </ul>
       </section>}
 
-      {ideas.length > 0 && <section className="finder-sec" aria-label="From your ideas">
-        <h3>From your ideas</h3>
+      {ideas.length > 0 && <section className="finder-sec" aria-label="From your spots">
+        <h3>From your spots</h3>
         <ul className="flist">{ideas.map(p => { const c = closedOn(p.id, weekday); return <li key={p.id} className="frow" data-idea={p.id}><div className="frow-main">
           <span className="frow-t"><b>{p.name}</b><span><small>{p.type}{p.city !== stop.city ? ' · ' + p.city : ''}{p.day ? ' · on Day ' + p.day : ''}{anchor && hasPt(p) ? ' · ' + walkText(anchor.pt, p) : ''}</small>{c && <small className="warn">{c.text.replace('. Check before going.', '')}</small>}</span></span>
           <VoteDots votes={p.votes} />

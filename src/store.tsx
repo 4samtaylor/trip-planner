@@ -1,9 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { inviteLink, stripNulls, useCloud, useCol, useDocData } from './lib/cloud'
+import { createTripOnServer, inviteLink, stripNulls, tripRpc, useCloud, useCol, useDocData } from './lib/cloud'
+import { buildCards, digest, linkOfTarget, safeKey } from './lib/activity'
+import type { ActRow, Card, Link } from './lib/activity'
+import { estimate, kmBetween, progress } from './lib/estimate'
+import { copyDocs, tripEntry } from './lib/trips'
+import { haptic } from './lib/motion'
+import * as pushLib from './lib/push'
+import type { PushState } from './lib/push'
 import { PATH_OK, safeId } from './lib/backend'
-import { addDays, ago, daysBetween, parseYmd, today, weekday } from './lib/dates'
+import { addDays, ago, daysBetween, fmtDay as fmtLong, parseYmd, today, weekday } from './lib/dates'
 import { consensus, isMust, isPicked, voteOf } from './lib/logic'
-import { CATS, CAT_OF, LINE, RULES, bookingKey, buildBookRows, dirUrl, isBooked, leg, slug, transitUrl } from './lib/rules'
+import { CATS, CAT_OF, LINE, bookingKey, buildBookRows, dirUrl, isBooked, leg, slug, transitUrl } from './lib/rules'
 import { CANDS, LENGTHS, bestOrder, candOf, coreFor, hostFor, slotLabel } from './lib/expert'
 import { chainDays, fitNights, nightsOf, remap, stayName, stayOf, stopOfPlace, totalNights } from './lib/plan'
 import type { DraftItem } from './lib/plan'
@@ -15,11 +22,12 @@ import { candKey, dayNodes } from './lib/days'
 import type { DayNode } from './lib/days'
 import { keep, loadGoogle, onAuthFailure } from './lib/gmaps'
 import type { G } from './lib/gmaps'
-import type { Booking, Cand, Comment, Day, Expense, Flight, Item, Leg, MapsConfig, Person, Place, Q, Seen, SheetId, Slot, Spot, Stay, Stop, Trip, View, Vote } from './lib/types'
+import { tabOf } from './lib/types'
+import type { Booking, Cand, Comment, Day, Expense, Flight, Item, Leg, MapsConfig, Person, Place, Q, Reactions, Seen, SheetId, Slot, Spot, Stay, Stop, TabId, Trip, View, Vote } from './lib/types'
 
 export const MAX_MUST = 3
-export type ToastT = { id: number; msg: string; undo?: () => void }
-export type Activity = { key: string; by: string; at: number; text: string; fresh: boolean; live: boolean }
+export type ToastT = { id: number; msg: string; undo?: () => void; act?: { label: string; run: () => void } }
+export type Celebration = { id: number; kind: 'lock' | 'match' | 'confetti'; text?: string }
 export type Peer = { id: string; name: string; you: boolean; stop: string }
 type WriteOpts = { create?: boolean | 'ifMissing'; kind?: string; stamp?: boolean }
 type Op = { path: string; kind: 'set' | 'update' | 'delete'; data?: Record<string, any>; undo: { kind: 'set' | 'update' | 'delete'; data?: Record<string, any> }; wkind?: string }
@@ -29,14 +37,17 @@ export type AddStopOpts = { spot?: Spot; asSide?: string | null }
 const COLORS = ['indigo', 'vermilion', 'green', 'amber', 'plum', 'teal']
 
 type Route = { view: View; sheet: SheetId }
-function parseHash(): Partial<Route> & { today?: boolean; legacyDay?: number } {
+function parseHash(): Partial<Route> & { today?: boolean; legacyDay?: number; catchup?: boolean } {
   const h = decodeURIComponent(location.hash.replace(/^#/, ''))
-  if (!h) return {}
-  if (h === 'book' || h === 'bookings' || h === 'money') return { sheet: 'book' }
+  if (!h || h === 'home') return { view: { name: 'home' }, sheet: null }
+  if (h === 'catchup') return { view: { name: 'home' }, sheet: null, catchup: true }
+  if (h === 'wallet' || h === 'book' || h === 'bookings' || h === 'money') return { view: { name: 'wallet' }, sheet: null }
   if (h === 'pack') return { sheet: 'pack' }
   if (h === 'check') return { sheet: 'check' }
   if (h === 'settings') return { sheet: 'settings' }
+  if (h === 'trips') return { sheet: 'trips' }
   if (h === 'today') return { today: true }
+  if (h === 'days') return { view: { name: 'days', id: '' }, sheet: null }
   const m = h.match(/^stop\/([\w.:-]+)$/)
   if (m) return { view: { name: 'stop', id: m[1] }, sheet: null }
   const d = h.match(/^days\/([\w.:-]+)(?:\/(\d{1,2}))?$/)
@@ -45,7 +56,16 @@ function parseHash(): Partial<Route> & { today?: boolean; legacyDay?: number } {
   if (o) return { legacyDay: Number(o[1]) }
   return { view: { name: 'trip' }, sheet: null }
 }
-const hashOf = (r: Route) => '#' + (r.sheet || (r.view.name === 'stop' ? 'stop/' + r.view.id : r.view.name === 'days' ? 'days/' + r.view.id + (r.view.day ? '/' + r.view.day : '') : 'trip'))
+const hashOf = (r: Route) => '#' + (r.sheet || (r.view.name === 'stop' ? 'stop/' + r.view.id : r.view.name === 'days' ? 'days' + (r.view.id ? '/' + r.view.id + (r.view.day ? '/' + r.view.day : '') : '') : r.view.name === 'trip' ? 'map' : r.view.name))
+
+/* "2027-01-01T10:00:00.123456+00:00" plus one microsecond, as text: JavaScript dates only keep milliseconds. */
+function bumpMicro(iso: string): string {
+  const m = /^(.*T\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(.*)$/.exec(iso)
+  if (!m) return iso
+  const us = Number((m[2] || '').padEnd(6, '0')) + 1
+  if (us > 999999) return new Date(Date.parse(iso) + 1).toISOString()
+  return m[1] + '.' + String(us).padStart(6, '0') + m[3]
+}
 
 export function useTripStore() {
   const cloud = useCloud()
@@ -56,17 +76,28 @@ export function useTripStore() {
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
   const [cached, setCached] = useState(false)
   const toastId = useRef(0)
+  /* A trip is being made or copied on this device right now. Nothing else shows until its first docs are in. */
+  const [setup, setSetup] = useState<null | 'new' | 'copy'>(null)
 
   /* ----- toasts: up to 3 stacked. Each Undo keeps its own 6 seconds. ----- */
   const dismiss = useCallback((id: number) => setToasts(ts => ts.filter(t => t.id !== id)), [])
-  const notify = useCallback((msg: string, undo?: () => void) => {
+  const notify = useCallback((msg: string, undo?: () => void, act?: { label: string; run: () => void }) => {
     const id = ++toastId.current
     setToasts(ts => {
-      const keepT = ts.filter(t => t.undo || undo)
-      return [...keepT, { id, msg, undo }].slice(-3)
+      const keepT = ts.filter(t => t.undo || undo || act)
+      return [...keepT, { id, msg, undo, act }].slice(-3)
     })
-    setTimeout(() => dismiss(id), undo ? 6000 : 3500)
+    setTimeout(() => dismiss(id), undo || act ? 6000 : 3500)
   }, [dismiss])
+  /* Small wins: a check for a lock-in, a heart for a match, a little confetti for the big ones. One at a time. */
+  const [celebration, setCelebration] = useState<Celebration | null>(null)
+  const celN = useRef(0)
+  const celebrate = useCallback((kind: Celebration['kind'], text?: string) => {
+    const id = ++celN.current
+    haptic(kind === 'lock' ? 10 : [10, 40, 14])
+    setCelebration({ id, kind, text })
+    setTimeout(() => setCelebration(c => (c && c.id === id ? null : c)), kind === 'lock' ? 900 : 1500)
+  }, [])
 
   const onErr = useCallback((path: string, e: any) => {
     if (e?.code === 'not_granted') return
@@ -83,6 +114,7 @@ export function useTripStore() {
   const bookingsRaw = useCol<Booking>(db, 'bookings', opts)
   const expensesRaw = useCol<Expense>(db, 'expenses', opts)
   const commentsRaw = useCol<Comment>(db, 'comments', opts)
+  const reactionsRaw = useCol<Reactions>(db, 'reactions', opts)
   const flightsRaw = useCol<Flight>(db, 'flights', opts)
   const peopleRaw = useCol<Person>(db, 'people', opts)
   const seenRaw = useCol<Seen>(db, 'seen', opts)
@@ -108,7 +140,7 @@ export function useTripStore() {
   /* ----- who you are. No accounts: you pick your name once on each device. ----- */
   const known = peopleRaw !== null && !!cloud.uid && persons.some(p => p.id === cloud.uid)
   const uid = known ? cloud.uid : null
-  const needWho = state === 'ready' && peopleRaw !== null && !known
+  const needWho = state === 'ready' && peopleRaw !== null && !known && !setup
   const me = persons.find(p => p.id === uid) || null
 
   useEffect(() => {
@@ -138,7 +170,7 @@ export function useTripStore() {
     if (path === 'config/maps') return mapsDoc ? !!mapsDoc.exists : null
     const [col, id] = path.split('/')
     const rows: { id: string }[] | null = col === 'places' ? placesRaw : col === 'stops' ? stopsRaw : col === 'days' ? daysRaw : col === 'checklist' ? itemsRaw : col === 'decisions' ? qsRaw : col === 'bookings' ? bookingsRaw
-      : col === 'expenses' ? expensesRaw : col === 'comments' ? commentsRaw : col === 'flights' ? flightsRaw : col === 'people' ? peopleRaw : col === 'seen' ? seenRaw : null
+      : col === 'expenses' ? expensesRaw : col === 'comments' ? commentsRaw : col === 'reactions' ? reactionsRaw : col === 'flights' ? flightsRaw : col === 'people' ? peopleRaw : col === 'seen' ? seenRaw : null
     return rows ? rows.some(r => r.id === id) : null
   }
 
@@ -241,26 +273,46 @@ export function useTripStore() {
   useEffect(() => { if (!backend) return; return backend.presence.onPeers(list => setPeersRaw(list.slice(0, 8))) }, [backend])
   const peers: Peer[] = useMemo(() => peersRaw.map(p => ({ id: p.id, you: p.id === uid, stop: p.stop || '', name: p.id === uid ? 'You' : names[p.id] || (p.name || '').split(' ')[0] || 'Friend' })), [peersRaw, names, uid])
 
-  /* ----- "since you last looked". Nothing is written on load: the mark is saved when you say "Got it" or leave. ----- */
+  /* ----- "since you last looked". The mark is always a time the database stamped, never this device's clock.
+     It moves when you've looked at cards, or when you leave with nothing unseen. ----- */
   const [prevSeen, setPrevSeen] = useState<number | null>(null)
-  const [caughtUp, setCaughtUp] = useState(false)
-  const sessionStart = useRef(Date.now())
-  const [liveSeen, setLiveSeen] = useState(0)
-  const seenDone = useRef(false)
-  const markSeen = useCallback(() => {
-    if (!db || !uid || ro) return
-    try { void Promise.resolve(db.doc('seen/' + uid).set({ at: Date.now() })).catch(() => {}) } catch { /* not worth a toast */ }
+  const [seenMark, setSeenMark] = useState<number>(0)
+  const [seenReady, setSeenReady] = useState(false)
+  const seenDone = useRef('')
+  const unseenRef = useRef(0)
+  const wroteSeen = useRef(0)
+  const markSeen = useCallback((at: number) => {
+    if (!db || !uid || ro || !(at > 0) || at <= wroteSeen.current) return
+    wroteSeen.current = at
+    try { void Promise.resolve(db.doc('seen/' + uid).set({ at })).catch(() => {}) } catch { /* not worth a toast */ }
   }, [db, uid, ro])
+  /* A different trip or person starts from nothing. Declared first so it runs before the mark is read. */
+  useEffect(() => { seenDone.current = ''; setSeenReady(false); setPrevSeen(null); setSeenMark(0) }, [cloud.key, uid])
   useEffect(() => {
-    if (!db || !uid || ro || seenRaw === null || seenDone.current) return
-    seenDone.current = true
+    if (!db || !backend || !uid || ro || seenRaw === null || seenDone.current === cloud.key + uid) return
+    seenDone.current = cloud.key + uid
     const mine = seenRaw.find(s => s.id === uid)
-    setPrevSeen(typeof mine?.at === 'number' ? mine.at : null)
-    const leaveMark = () => { if (document.visibilityState === 'hidden') markSeen() }
-    addEventListener('pagehide', markSeen); document.addEventListener('visibilitychange', leaveMark)
-  }, [db, uid, ro, seenRaw, markSeen])
-  const catchUp = useCallback(() => { setCaughtUp(true); markSeen() }, [markSeen])
-  const isNew = useCallback((s?: { updatedBy?: string; updatedAt?: number }) => !!(s && prevSeen && !caughtUp && s.updatedBy && s.updatedBy !== uid && (s.updatedAt || 0) > prevSeen), [prevSeen, uid, caughtUp])
+    const at = typeof mine?.at === 'number' ? mine.at : null
+    wroteSeen.current = at || 0
+    if (at != null) { setPrevSeen(at); setSeenMark(at); setSeenReady(true); return }
+    /* First time here: everything up to now counts as seen. "Now" is the database's last change, not our clock. */
+    let on = true
+    void backend.rpc('trip_info', {}).then((info: any) => Date.parse(String(info?.last_change || ''))).catch(() => NaN).then(t => {
+      if (!on) return
+      const base = t > 0 ? t : backend.serverAt()
+      setPrevSeen(base || null); setSeenMark(base || 0); setSeenReady(true)
+      if (base > 0) markSeen(base)
+    })
+    return () => { on = false }
+  }, [db, backend, uid, ro, seenRaw, cloud.key, markSeen])
+  useEffect(() => {
+    if (!db || !backend || !uid || ro) return
+    /* Leaving with things still unseen keeps the old mark, so they are waiting next time. */
+    const leaveNow = () => { if (!unseenRef.current && seenDone.current) markSeen(backend.serverAt()) }
+    const leaveMark = () => { if (document.visibilityState === 'hidden') leaveNow() }
+    addEventListener('pagehide', leaveNow); document.addEventListener('visibilitychange', leaveMark)
+    return () => { removeEventListener('pagehide', leaveNow); document.removeEventListener('visibilitychange', leaveMark) }
+  }, [db, backend, uid, ro, markSeen])
 
   /* ----- flights and airports ----- */
   const airports = useAirports()
@@ -315,11 +367,12 @@ export function useTripStore() {
   const flyIn = trip.flyIn || lineCity(startPt) || 'Tokyo', flyOut = trip.flyOut || lineCity(endPt) || 'Osaka'
 
   /* ----- navigation: plain hash routes ----- */
-  const [route, setRoute] = useState<Route>(() => { const h = parseHash(); return { view: h.view || { name: 'trip' }, sheet: h.sheet || null } })
+  const [route, setRoute] = useState<Route>(() => { const h = parseHash(); return { view: h.view || { name: 'home' }, sheet: h.sheet || null } })
+  const [wantCatchup, setWantCatchup] = useState(() => !!parseHash().catchup)
   const [wantToday, setWantToday] = useState(() => !location.hash || !!parseHash().today)
   const [wantDay, setWantDay] = useState<number | null>(() => parseHash().legacyDay ?? null)
   useEffect(() => {
-    const f = () => { const h = parseHash(); if (h.today) { setWantToday(true); return } if (h.legacyDay) { setWantDay(h.legacyDay); return } setRoute(r => ({ view: h.view || r.view, sheet: h.sheet === undefined ? null : h.sheet })) }
+    const f = () => { const h = parseHash(); if (h.today) { setWantToday(true); return } if (h.legacyDay) { setWantDay(h.legacyDay); return } if (h.catchup) setWantCatchup(true); setRoute(r => ({ view: h.view || r.view, sheet: h.sheet === undefined ? null : h.sheet })) }
     addEventListener('hashchange', f)
     return () => removeEventListener('hashchange', f)
   }, [])
@@ -338,7 +391,7 @@ export function useTripStore() {
     if (narrow()) setGuideOpen(false)
     setFinder(null)
     /* Zooming into a stop lets the guide talk about that stop. */
-    if (view.name !== 'trip') setFocus(null)
+    if (view.name === 'stop' || view.name === 'days') setFocus(null)
     nav({ view, sheet: null }, scroll)
   }, [nav])
   /* During the trip, the page opens on today. */
@@ -347,11 +400,11 @@ export function useTripStore() {
     if (wantToday) { setWantToday(false); const st = todayN ? dayStop(todayN) : null; if (st && todayN) go({ name: 'days', id: st.id, day: todayN }) }
     if (wantDay) { const st = dayStop(wantDay); setWantDay(null); if (st) go({ name: 'days', id: st.id, day: wantDay }) }
   }, [wantToday, wantDay, tripDoc, stopsRaw, todayN, go, dayStop])
-  const openSheet = useCallback((sheet: SheetId) => nav({ view: route.view, sheet }, false), [nav, route.view])
+  const openSheet = useCallback((sheet: SheetId) => { if (sheet === 'book') nav({ view: { name: 'wallet' }, sheet: null }); else nav({ view: route.view, sheet }, false) }, [nav, route.view])
   const closeSheet = useCallback(() => nav({ view: route.view, sheet: null }, false), [nav, route.view])
   const view = route.view, sheet = route.sheet
 
-  const here = view.name === 'trip' ? 'trip' : view.id
+  const here = view.name === 'stop' || view.name === 'days' ? view.id || 'trip' : 'trip'
   useEffect(() => { if (!backend || !uid) return; void backend.presence.track({ id: uid, name: names[uid] || '', stop: here }) }, [backend, uid, here, names])
 
   /* ----- the map: a key in Settings turns it on ----- */
@@ -425,7 +478,9 @@ export function useTripStore() {
     const cur = voteOf(p, uid)
     if (cur === v && !toggle) return
     void setPlace(p.id, { votes: { [uid]: cur === v ? null : v } }, 'vote')
-  }, [guard, uid, setPlace])
+    /* You both said yes: a small moment. */
+    if (v === 'yes' && cur !== 'yes' && Object.entries(p.votes || {}).some(([k, x]) => k !== uid && x === 'yes')) celebrate('match', p.name)
+  }, [guard, uid, setPlace, celebrate])
 
   const toggleMust = useCallback((p: Place) => {
     if (!guard() || !uid) return
@@ -478,7 +533,7 @@ export function useTripStore() {
     const url = (np.url || '').trim()
     const ok = await write('places/' + id, {
       name: np.name.trim().slice(0, 120), city: np.city.trim() || 'Somewhere', type: np.type || 'Sight', note: (np.note || '').trim().slice(0, 400), url: /^https:\/\//.test(url) ? url : '',
-      status: 'Idea', order, votes: { [uid]: 'yes' }, ...(np.spot ? keep(np.spot) : {}), ...(o.day ? { day: o.day, slot: o.slot || 'am', slotOrder: Date.now() } : {}),
+      status: 'Idea', order, by: uid, votes: { [uid]: 'yes' }, ...(np.spot ? keep(np.spot) : {}), ...(o.day ? { day: o.day, slot: o.slot || 'am', slotOrder: Date.now() } : {}),
     }, { create: true, kind: 'add' })
     return ok ? id : null
   }, [guard, uid, places, write])
@@ -733,62 +788,324 @@ export function useTripStore() {
     return null
   }, [placeMap, schedule, addPlace])
 
-  /* ----- activity from other people ----- */
-  const activity = useMemo<Activity[]>(() => {
-    type Ev = { by: string; at: number; kind: string; col: string; label: string }
-    const evs: Ev[] = []
-    const add = (col: string, s: { updatedBy?: string; updatedAt?: number; updatedKind?: string }, label: string) => {
-      if (s.updatedBy && s.updatedBy !== uid && typeof s.updatedAt === 'number') evs.push({ by: s.updatedBy, at: s.updatedAt, kind: s.updatedKind || 'edit', col, label })
-    }
-    places.forEach(p => add('places:' + (stopOfPlace(p, stops)?.city || p.city), p, p.name))
-    stops.forEach(s => add('stops', s, s.city + '|' + nightsOf(s) + '|' + stayName(s)))
-    days.forEach(d => add('days', d, 'Day ' + d.id.replace(/^d/, '')))
-    flights.forEach(f => add('flights', f, f.from + ' to ' + f.to))
-    ;(bookingsRaw || []).forEach(b => { if (!(b.id.startsWith('lodging-') && b.updatedKind === 'booked')) add('bookings', b, RULES.find(r => r.key === b.id)?.item || placeMap[b.id]?.name || (b.id.startsWith('lodging-') ? 'lodging' : 'a booking')) })
-    items.forEach(i => add('checklist', i, i.text)); qs.forEach(q => add('decisions', q, q.q))
-    if (trip.updatedKind !== 'guide' && trip.updatedKind !== 'pick') add('trip', trip, 'the trip')
-    expenses.forEach(e => add('expenses', e, String(e.what || 'a cost')))
-    comments.forEach(c => { if (c.by && c.by !== uid && c.at) evs.push({ by: c.by, at: c.at, kind: 'comment', col: 'comments', label: placeMap[c.placeId || '']?.name || 'a place' }) })
-    evs.sort((a, b) => b.at - a.at)
-    const groups: { e: Ev; n: number }[] = []
-    for (const e of evs) {
-      const g = groups.find(x => x.e.by === e.by && x.e.kind === e.kind && x.e.col === e.col && Math.abs(x.e.at - e.at) < 6 * 36e5 && (e.col.startsWith('places') || ['days', 'checklist'].includes(e.col)))
-      if (g) g.n++; else groups.push({ e, n: 1 })
-    }
-    const text = ({ e, n }: { e: Ev; n: number }): string => {
-      const many = n > 1
-      if (e.col.startsWith('places:')) {
-        const city = e.col.slice(7)
-        if (e.kind === 'vote') return many ? 'voted on ' + n + ' ideas in ' + city : 'voted on ' + e.label
-        if (e.kind === 'must') return many ? 'changed ' + n + ' must-haves' : 'starred ' + e.label
-        if (e.kind === 'plan') return many ? 'planned ' + n + ' things in ' + city : 'put ' + e.label + ' on a day'
-        if (e.kind === 'add') return many ? 'added ' + n + ' ideas in ' + city : 'added ' + e.label + ' in ' + city
-        if (e.kind === 'skip') return many ? 'dropped ' + n + ' ideas in ' + city : 'dropped ' + e.label
-        return many ? 'updated ' + n + ' ideas in ' + city : 'updated ' + e.label
+  /* ----- the social layer: tapbacks, short comments, polls ----- */
+  const reactions = useMemo(() => Object.fromEntries((reactionsRaw || []).map(r => { const { id, ...rest } = r; return [id, Object.fromEntries(Object.entries(rest).filter(([k, v]) => typeof v === 'string' && v && !k.startsWith('updated'))) as Record<string, string>] })) as Record<string, Record<string, string>>, [reactionsRaw])
+  const react = useCallback((target: string, emoji: string) => {
+    if (!guard() || !uid) return
+    const key = safeKey(target)
+    const cur = reactions[key]?.[uid]
+    haptic(8)
+    void write('reactions/' + key, { [uid]: cur === emoji ? null : emoji }, { create: 'ifMissing', stamp: false })
+  }, [guard, uid, reactions, write])
+  const commentsOf = useCallback((target: string) => comments.filter(c => (c.target || (c.placeId ? 'place:' + c.placeId : '')) === target && c.text), [comments])
+  const addComment = useCallback((target: string, text: string) => {
+    const t = text.trim().slice(0, 280)
+    if (!t || !guard() || !uid) return false
+    /* @Alex in the text sends Alex a notification. */
+    const mentions = persons.filter(p => p.id !== uid && new RegExp('@' + String(p.name).trim().split(' ')[0].replace(/[^\p{L}\p{N}]/gu, '') + '(?![\\p{L}\\p{N}])', 'iu').test(t)).map(p => p.id)
+    void write('comments/c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), { target: safeKey(target), by: uid, text: t, at: Date.now(), ...(mentions.length ? { mentions } : {}) }, { create: true, stamp: false })
+    return true
+  }, [guard, uid, persons, write])
+  const targetLabel = useCallback((target: string): string => {
+    const [k, a, b, c] = String(target || '').split(':')
+    if (k === 'place') return placeMap[a]?.name || 'a spot'
+    if (k === 'stop') return b === 'stay' ? stayName(stopMap[a]) || 'the stay in ' + (stopMap[a]?.city || 'a stop') : stopMap[a]?.city || 'a stop'
+    if (k === 'short') return stopMap[a]?.shortlist?.[target.split(':').slice(2).join(':')]?.name || 'a hotel'
+    if (k === 'cand') return dayMap[a]?.slots?.[b]?.candidates?.[target.split(':').slice(3).join(':') || c]?.name || 'a place'
+    if (k === 'poll') return qs.find(q => q.id === a)?.q || 'a question'
+    if (k === 'route') return 'the route'
+    if (k === 'trip') return a === 'dates' ? 'the dates' : 'the trip'
+    return 'an update'
+  }, [placeMap, stopMap, dayMap, qs])
+  const polls = useMemo(() => qs.filter(q => q && typeof q.q === 'string' && q.q.trim()), [qs])
+  const openPolls = useMemo(() => polls.filter(q => !q.a), [polls])
+  const askPoll = useCallback((q: string, options: string[]) => {
+    const text = q.trim().slice(0, 140), opts = options.map(o => o.trim().slice(0, 60)).filter(Boolean).slice(0, 4)
+    if (!text || !guard() || !uid) return false
+    void write('decisions/q' + Date.now().toString(36), { q: text, ...(opts.length >= 2 ? { options: opts } : {}), by: uid, at: Date.now(), order: Math.max(0, ...qs.map(x => x.order || 0)) + 10 }, { create: true, kind: 'add' })
+    return true
+  }, [guard, uid, qs, write])
+  const votePoll = useCallback((id: string, i: number) => {
+    if (!guard() || !uid) return
+    const cur = qs.find(q => q.id === id)?.votes?.[uid]
+    haptic(8)
+    void write('decisions/' + id, { votes: { [uid]: cur === i ? null : i } }, { kind: 'vote' })
+  }, [guard, uid, qs, write])
+  const lockPoll = useCallback((id: string, answer: string | null) => {
+    if (!guard()) return
+    const a = answer == null ? null : answer.trim().slice(0, 120)
+    if (answer != null && !a) return
+    void write('decisions/' + id, { a }, { kind: 'answer' })
+    if (a) celebrate('lock', a)
+  }, [guard, write, celebrate])
+
+  /* ----- catch-up: the server's log of every change, turned into a few cards ----- */
+  const [actRows, setActRows] = useState<ActRow[]>([])
+  const [actLoaded, setActLoaded] = useState(false)
+  const [actMore, setActMore] = useState(false)          // the log goes back further than we could fetch
+  const viewedKey = cloud.chan ? 'tp:viewed:' + cloud.chan : ''
+  const [viewedAt, setViewedAt] = useState<Record<string, number>>({})
+  useEffect(() => { if (!viewedKey) return; try { const v = JSON.parse(localStorage.getItem(viewedKey) || '{}'); setViewedAt(v && typeof v === 'object' ? v : {}) } catch { setViewedAt({}) } }, [viewedKey])
+  /* Cards you've already looked at on this device, so closing the viewer early doesn't bring them back. */
+  const cardsKey = cloud.chan && uid ? 'tp:cards:' + cloud.chan + ':' + uid : ''
+  const [viewedCards, setViewedCards] = useState<string[]>([])
+  useEffect(() => { if (!cardsKey) { setViewedCards([]); return } try { const v = JSON.parse(localStorage.getItem(cardsKey) || '[]'); setViewedCards(Array.isArray(v) ? v.filter(x => typeof x === 'string') : []) } catch { setViewedCards([]) } }, [cardsKey])
+  const actSince = useRef(0)
+  const fetchAct = useCallback(async () => {
+    if (!backend || !uid || !seenReady || !prevSeen) { if (seenReady) setActLoaded(true); return }
+    const floor = prevSeen - 30 * 864e5
+    const since = Math.max(floor, Math.min(prevSeen, ...Object.values(viewedAt).filter(n => typeof n === 'number' && n > 0), actSince.current || Infinity))
+    actSince.current = since
+    /* The log comes newest first, a page at a time. Keep asking for the page before until we reach the mark. */
+    const PAGE = 200
+    const all = new Map<string, ActRow>()
+    let before: string | null = null, more = false
+    try {
+      for (let page = 0; page < 12; page++) {
+        const rows: ActRow[] = (await backend.rpc('get_activity', { p_since: new Date(since).toISOString(), p_limit: PAGE, ...(before ? { p_before: before } : {}) })) || []
+        if (!Array.isArray(rows)) break
+        const n0 = all.size
+        rows.forEach(r => all.set(String(r.id), r))
+        if (rows.length < PAGE) { more = false; break }
+        more = true
+        /* A full page that brought nothing new means the server can't page back any further. */
+        if (all.size === n0) break
+        /* One microsecond past the oldest row, so rows sharing its exact time are not skipped. Repeats are dropped by id. */
+        before = bumpMicro(rows[rows.length - 1].at)
       }
-      if (e.col === 'stops') {
-        const [city, nn, stay] = e.label.split('|')
-        if (e.kind === 'nights') return 'set ' + city + ' to ' + nn + (nn === '1' ? ' night' : ' nights')
-        if (e.kind === 'add') return 'added ' + city + ' to the route'
-        if (e.kind === 'stay') return stay ? 'chose ' + stay + ' in ' + city : 'changed the stay in ' + city
-        if (e.kind === 'shortlist') return 'shortlisted a hotel in ' + city
-        return 'updated ' + city
-      }
-      if (e.col === 'days') return many ? 'worked on ' + n + ' days' : 'worked on ' + e.label
-      if (e.col === 'flights') return 'saved the ' + e.label + ' flight'
-      if (e.col === 'bookings') return (e.kind === 'booked' ? 'booked ' : e.kind === 'owner' ? 'changed who books ' : 'updated ') + e.label
-      if (e.col === 'checklist') return many ? 'ticked ' + n + ' list items' : 'updated “' + e.label + '”'
-      if (e.col === 'decisions') return (e.kind === 'add' ? 'asked “' : 'answered “') + e.label + '”'
-      if (e.col === 'expenses') return 'added a cost: ' + e.label
-      if (e.col === 'comments') return 'commented on ' + e.label
-      if (e.kind === 'flights') return 'changed the flights or dates'
-      return 'changed the trip details'
-    }
-    /* fresh: happened while you were away. live: happened while you have the page open, and you haven't looked yet. */
-    return groups.slice(0, 8).map((g, i) => ({ key: i + ':' + g.e.at, by: g.e.by, at: g.e.at, text: text(g), live: g.e.at > sessionStart.current && g.e.at > liveSeen,
-      fresh: !!prevSeen && !caughtUp && g.e.at > prevSeen && g.e.at <= sessionStart.current }))
-  }, [places, stops, days, flights, bookingsRaw, items, qs, trip, expenses, comments, placeMap, uid, prevSeen, caughtUp, liveSeen])
-  const seeLive = useCallback(() => { setLiveSeen(Date.now()); markSeen() }, [markSeen])
+    } catch { /* show what we have; an older server may not know p_before */ }
+    if (all.size || !more) setActRows([...all.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)))
+    setActMore(more); setActLoaded(true)
+  }, [backend, uid, seenReady, prevSeen, viewedAt])
+  const fetchRef = useRef(fetchAct)
+  fetchRef.current = fetchAct
+  useEffect(() => { setActRows([]); setActLoaded(false); setActMore(false); actSince.current = 0 }, [cloud.key, uid])
+  useEffect(() => { if (backend && uid && seenReady) void fetchRef.current() }, [backend, uid, seenReady])
+  useEffect(() => {
+    if (!backend) return
+    let t: any = null
+    const un = backend.onRemote(r => { if (r.path.startsWith('seen/')) return; clearTimeout(t); t = setTimeout(() => { void fetchRef.current() }, 700) })
+    return () => { un(); clearTimeout(t) }
+  }, [backend])
+  const actCtx = useMemo(() => ({ me: uid, stops, places: placeMap, nameOf, targetLabel, bookingLabel: (k: string) => bookRows.find(r => r.key === k)?.item || '', dayStop: (n: number) => dayStop(n)?.id || null }), [uid, stops, placeMap, nameOf, targetLabel, bookRows, dayStop])
+  const cardKey = (c: Card) => c.id + ':' + c.count
+  const cardsAll: Card[] = useMemo(() => (seenMark > 0 ? buildCards(actRows.filter(r => Date.parse(r.at) > seenMark), actCtx) : []), [actRows, seenMark, actCtx])
+  const cards: Card[] = useMemo(() => cardsAll.filter(c => !viewedCards.includes(cardKey(c))), [cardsAll, viewedCards])
+  const unseen = cards.reduce((a, c) => a + c.count, 0)
+  unseenRef.current = actLoaded ? cards.length : 1
+  const stories = useMemo(() => persons.filter(p => p.id !== uid).map(p => { const mine = cards.filter(c => c.by === p.id); return { id: p.id, name: names[p.id] || 'Friend', count: mine.reduce((a, c) => a + c.count, 0), cards: mine.length } }), [persons, uid, cards, names])
+  const gotChange = actRows.some(r => r.by && r.by !== uid && !r.path.startsWith('seen/') && !r.path.startsWith('people/'))
+  const [viewer, setViewer] = useState<{ by?: string } | null>(null)
+  /* Closing the viewer, however it closes. `viewed` is what you actually looked at.
+     The mark moves to the newest change only when nothing is left unlooked-at; otherwise it stops just short of the
+     oldest card you haven't seen, and the ones you have are remembered on this device. Anything that arrived while
+     the viewer was open was never shown, so it stays new. The mark is always one of the server's own times. */
+  const closeViewer = useCallback((viewed: Card[]) => {
+    setViewer(null)
+    if (!viewed.length) return
+    const keys = new Set([...viewedCards, ...viewed.map(cardKey)])
+    const left = cardsAll.filter(c => !keys.has(cardKey(c)))
+    const mark = left.length ? Math.min(...left.map(c => c.first)) - 1 : Math.max(...cardsAll.map(c => c.at), ...viewed.map(c => c.at))
+    const keep = cardsAll.filter(c => keys.has(cardKey(c)) && c.at > mark).map(cardKey).slice(-80)
+    setViewedCards(keep)
+    if (cardsKey) try { localStorage.setItem(cardsKey, JSON.stringify(keep)) } catch { /* fine */ }
+    if (mark > seenMark) { setSeenMark(mark); markSeen(mark) }
+  }, [cardsKey, viewedCards, cardsAll, seenMark, markSeen])
+  /* A change that lands while you're here gets one quiet toast. */
+  const toasted = useRef<Set<string> | null>(null)
+  useEffect(() => {
+    if (!actLoaded) return
+    const keys = cards.map(cardKey)
+    if (!toasted.current) { toasted.current = new Set(keys); return }
+    const fresh = cards.filter(c => !toasted.current!.has(cardKey(c)))
+    keys.forEach(k => toasted.current!.add(k))
+    if (fresh.length && !viewer) notify(digest(fresh, '', nameOf), undefined, { label: 'See', run: () => setViewer({}) })
+  }, [cards, actLoaded]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { toasted.current = null }, [cloud.key, uid])
+
+  /* Dots on changed things, until you've been to the tab they live on. */
+  const areaOf = (path: string): TabId => { const c = path.split('/')[0]; return c === 'stops' || c === 'trip' ? 'map' : c === 'places' || c === 'days' ? 'days' : c === 'bookings' || c === 'flights' || c === 'expenses' ? 'wallet' : 'home' }
+  const dotBase = useCallback((area: TabId) => viewedAt[area] ?? prevSeen ?? Infinity, [viewedAt, prevSeen])
+  const isNew = useCallback((x?: { updatedBy?: string; updatedAt?: number }, area: TabId = 'days') => !!(x && x.updatedBy && x.updatedBy !== uid && (x.updatedAt || 0) > dotBase(area)), [uid, dotBase])
+  const tab = tabOf(view)
+  const tabDots = useMemo(() => {
+    const out: Record<TabId, boolean> = { home: false, map: false, days: false, wallet: false }
+    for (const r of actRows) { if (!r.by || r.by === uid) continue; const a = areaOf(r.path); if (a !== 'home' && a !== tab && Date.parse(r.at) > dotBase(a)) out[a] = true }
+    return out
+  }, [actRows, uid, dotBase, tab])
+  const lastTab = useRef<TabId>(tab)
+  useEffect(() => {
+    const prev = lastTab.current
+    lastTab.current = tab
+    if (prev === tab || !viewedKey) return
+    const nowAt = backend?.serverAt() || 0
+    if (!nowAt) return
+    setViewedAt(v => { const next = { ...v, [prev]: nowAt }; try { localStorage.setItem(viewedKey, JSON.stringify(next)) } catch { /* fine */ } return next })
+  }, [tab, viewedKey, backend])
+  /* Follow a "See it" link to the exact place. */
+  const follow = useCallback((l?: Link) => {
+    if (!l) return
+    if (l.tab === 'home') { go({ name: 'home' }); if (l.poll) nav({ view: { name: 'home' }, sheet: 'polls' }, false) }
+    else if (l.tab === 'wallet') go({ name: 'wallet' })
+    else if (l.tab === 'map') go(l.stop && stopMap[l.stop] ? { name: 'stop', id: l.stop } : { name: 'trip' })
+    else { const id = l.stop && stopMap[l.stop] ? l.stop : (l.day ? dayStop(l.day)?.id : '') || ''; go({ name: 'days', id, day: l.day }); if (l.spots && id) setIdeasFor(id) }
+  }, [go, nav, stopMap, dayStop]) // eslint-disable-line react-hooks/exhaustive-deps
+  const followTarget = useCallback((target: string) => follow(linkOfTarget(target, actCtx)), [follow, actCtx])
+
+  /* ----- this trip on the My trips list, and the first-open walkthrough ----- */
+  const entry = cloud.trips.find(t => t.key === cloud.key) || null
+  const welcomeOn = state === 'ready' && !!uid && !!me && entry?.welcome === 'pending' && !me.onboarded
+  const finishWelcome = useCallback(() => { if (cloud.key) cloud.patchTrip(cloud.key, { welcome: 'done' }); if (uid) void setPerson(uid, { onboarded: true }) }, [cloud, uid, setPerson])
+  useEffect(() => { if (cloud.key && me?.onboarded && entry?.welcome === 'pending') cloud.patchTrip(cloud.key, { welcome: 'done' }) }, [cloud, me?.onboarded, entry?.welcome])
+  useEffect(() => { if (state === 'denied' && cloud.key && tripEntry(cloud.key)) cloud.forget(cloud.key) }, [state, cloud])
+  /* You own a trip you started. Older trips never wrote that down, so the only person on one is its owner too. */
+  const role: 'owner' | 'guest' = !!uid && (trip.createdBy === uid || (!trip.createdBy && persons.length === 1 && persons[0].id === uid) || (!trip.createdBy && entry?.role === 'owner')) ? 'owner' : 'guest'
+  useEffect(() => {
+    if (state !== 'ready' || !cloud.key || !uid || !tripDoc?.exists || peopleRaw === null || setup) return
+    if (role === 'owner' && entry && entry.role !== 'owner') cloud.patchTrip(cloud.key, { role: 'owner', lastOpened: entry.lastOpened })
+    /* Write it down once, so it still holds when a second person joins. */
+    if (role === 'owner' && !trip.createdBy && canEdit && !offline && db) void Promise.resolve(db.doc('trip/main').update({ createdBy: uid })).catch(() => { /* next visit will do */ })
+  }, [state, cloud, uid, role, entry?.role, trip.createdBy, tripDoc?.exists, peopleRaw, setup, canEdit]) // eslint-disable-line react-hooks/exhaustive-deps
+  const inviter = persons.find(p => p.id === trip.createdBy) || persons.find(p => p.id !== uid) || persons[0] || null
+  /* Keep the list's name, dates and little route picture fresh. */
+  const mini = useMemo(() => JSON.stringify({ name: trip.name || '', start: trip.start || null, end: trip.end || null, stops: stops.slice(0, 12).map(s => { const p = ptOf(s); return { city: s.city, ...(p ? { lat: Math.round(p.lat * 100) / 100, lng: Math.round(p.lng * 100) / 100 } : {}) } }) }), [trip.name, trip.start, trip.end, stops, ptOf])
+  useEffect(() => {
+    if (state !== 'ready' || !cloud.key || !tripDoc?.exists || stopsRaw === null) return
+    const e = tripEntry(cloud.key)
+    const m = JSON.parse(mini)
+    if (e && JSON.stringify({ name: e.name || '', start: e.start || null, end: e.end || null, stops: e.stops || [] }) !== mini) cloud.patchTrip(cloud.key, { ...m, lastOpened: e.lastOpened })
+  }, [mini, state, cloud, tripDoc?.exists, stopsRaw])
+  useEffect(() => { if (apiKey) try { localStorage.setItem('tp:maps', JSON.stringify({ apiKey, ...(mapId ? { mapId } : {}) })) } catch { /* fine */ } }, [apiKey, mapId])
+  const refreshTrips = useCallback(() => {
+    cloud.trips.slice(0, 12).forEach(t => { if (t.key === cloud.key) return; void tripRpc('trip_info', { p_key: t.key }).then(info => { if (info && typeof info === 'object') cloud.patchTrip(t.key, { lastChange: info.last_change || null, lastOpened: t.lastOpened, ...(t.name ? {} : { name: String(info.name || '') }) }) }).catch(() => {}) })
+  }, [cloud])
+
+  /* ----- new trips, the wizard, duplicate and export ----- */
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const pendingNew = useRef<{ key: string; name: string; me: string; docs?: Record<string, any> } | null>(null)
+  const myNameHint = () => { try { return localStorage.getItem('tp:name') || '' } catch { return '' } }
+  useEffect(() => { if (me?.name) try { localStorage.setItem('tp:name', String(me.name)) } catch { /* fine */ } }, [me?.name])
+  const sayCreateErr = useCallback((e: any) => { notify(/rate_limited/.test(String(e?.message)) ? 'You’ve made a few trips just now. Try again in a little while.' : 'Couldn’t start a new trip. Check your connection and try again.') }, [notify])
+  const newPersonId = () => 'u_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+  const createTrip = useCallback(async () => {
+    if (creating) return
+    setCreating(true)
+    try {
+      const key = await createTripOnServer('New trip')
+      /* You exist on the new trip before anything is written to it, so every write carries your name
+         and the "who are you?" screen never shows. */
+      const id = newPersonId()
+      pendingNew.current = { key, name: 'New trip', me: id }
+      setSetup('new')
+      cloud.openTrip(key, { role: 'owner', welcome: 'done', name: 'New trip', me: id })
+      nav({ view: { name: 'home' }, sheet: null })
+    } catch (e) { sayCreateErr(e) } finally { setCreating(false) }
+  }, [creating, cloud, nav, sayCreateErr])
+  /* The first docs of a trip made on this device: you, then the trip (or, for a copy, every doc of the old one). */
+  useEffect(() => {
+    const p = pendingNew.current
+    if (!p || p.key !== cloud.key || state !== 'ready' || !db || peopleRaw === null) return
+    pendingNew.current = null
+    void (async () => {
+      try {
+        if (p.docs) {
+          const mine = 'people/' + p.me
+          if (p.docs[mine]) await db.doc(mine).set(p.docs[mine])
+          const rest = Object.entries(p.docs).filter(([path]) => path !== mine)
+          /* Eight at a time: quick, without leaning on the server. */
+          for (let i = 0; i < rest.length; i += 8) await Promise.all(rest.slice(i, i + 8).map(([path, data]) => db.doc(path).set(data)))
+        } else {
+          await db.doc('people/' + p.me).set({ name: myNameHint() || 'Me', color: COLORS[0], onboarded: true })
+          await db.doc('trip/main').set({ name: p.name, nameAuto: true, createdBy: p.me, travelers: 2, wizard: { step: 0 }, updatedBy: p.me, updatedAt: Date.now(), updatedKind: 'trip' })
+          let maps: any = null
+          try { maps = JSON.parse(localStorage.getItem('tp:maps') || 'null') } catch { maps = null }
+          if (maps?.apiKey) await db.doc('config/maps').set({ apiKey: String(maps.apiKey), ...(maps.mapId ? { mapId: String(maps.mapId) } : {}) })
+          setWizardOpen(true)
+        }
+      } catch (e) { fail(e) } finally { setSetup(null) }
+    })()
+  }, [cloud, state, db, peopleRaw, fail])
+  const wizStep = Math.max(0, Math.min(8, Number(trip.wizard?.step) || 0))
+  const wizardPending = !!trip.wizard && !trip.wizard.done
+  const setWizard = useCallback((step: number, done = false) => { void write('trip/main', { wizard: { step, ...(done ? { done: true } : {}) } }, { kind: 'guide' }) }, [write])
+  const duplicateTrip = useCallback(async (keep: boolean) => {
+    if (creating || !backend || !uid) return
+    setCreating(true); setSetup('copy')
+    try {
+      const name = ((trip.name || 'Trip') + ' copy').slice(0, 60)
+      const docs = copyDocs(backend.all(), { keep, me: uid, name })
+      const key = await createTripOnServer(name)
+      pendingNew.current = { key, name, me: uid, docs }
+      cloud.openTrip(key, { role: 'owner', welcome: 'done', name, me: uid })
+      nav({ view: { name: 'home' }, sheet: null })
+      notify('Here’s your copy. ' + (keep ? 'Everything came along.' : 'Votes and bookings start fresh.'))
+    } catch (e) { setSetup(null); sayCreateErr(e) } finally { setCreating(false) }
+  }, [creating, backend, uid, trip.name, cloud, nav, notify, sayCreateErr])
+  const switchTrip = useCallback((key: string) => { if (key === cloud.key) return; setViewer(null); setWizardOpen(false); cloud.openTrip(key); nav({ view: { name: 'home' }, sheet: null }) }, [cloud, nav])
+  const exportText = useCallback(() => {
+    const L: string[] = [trip.name || 'Our trip']
+    if (start && datesSure) L.push(fmtLong(start) + (end ? ' to ' + fmtLong(end) : '') + (nights ? ' · ' + nights + ' nights' : ''))
+    if (persons.length) L.push('With ' + persons.map(p => String(p.name)).join(', '))
+    flights.forEach(f => L.push('Flight ' + f.from + ' to ' + f.to + ' · ' + f.date + ([f.airline, f.number].filter(Boolean).length ? ' · ' + [f.airline, f.number].filter(Boolean).join(' ') : '') + (f.code ? ' · code ' + f.code : '')))
+    stops.forEach((st, i) => {
+      const d = stopDates(st.id), stay = stayOf(st)
+      L.push('', (i + 1) + '. ' + st.city + ' · ' + nightsOf(st) + (nightsOf(st) === 1 ? ' night' : ' nights') + (d ? ' · ' + fmtLong(d.from) + ' to ' + fmtLong(d.to) : ''))
+      if (stay) L.push('   Stay: ' + stay.name + (lodgingBooked(st) ? ' (booked' + (stay.confirmation ? ', code ' + stay.confirmation : '') + ')' : ''))
+      if ((st.sideTrips || []).length) L.push('   Day trips: ' + st.sideTrips!.join(', '))
+      daysOfStop(st.id).forEach(n => { const picks = nodesOf(n).flatMap(x => x.chosen.map(c => x.label + ': ' + c.name)); if (picks.length) L.push('   Day ' + n + ': ' + picks.join(' · ')) })
+      const want = placesOfStop(st.id).filter(isPicked).filter(p => !p.day).map(p => p.name)
+      if (want.length) L.push('   Spots: ' + want.slice(0, 8).join(', ') + (want.length > 8 ? ' +' + (want.length - 8) : ''))
+    })
+    const todo = bookRows.filter(r => !r.booked).slice(0, 8).map(r => r.item)
+    if (todo.length) L.push('', 'Still to book: ' + todo.join(', '))
+    return L.join('\n')
+  }, [trip.name, start, end, datesSure, nights, persons, flights, stops, stopDates, lodgingBooked, daysOfStop, nodesOf, placesOfStop, bookRows])
+
+  /* ----- the dashboard numbers: an honest budget, and five progress rings ----- */
+  const est = useMemo(() => estimate({
+    japan, travelers, nights, target: budget.target, rates: trip.est || null,
+    stops: stops.map(st => { const p = ptOf(st); const stay = stayOf(st); return { id: st.id, city: st.city, nights: nightsOf(st), hasCost: Number(stay?.price) > 0 || Number(bookings[lodgingKey(st)]?.cost) > 0, ...(p || {}) } }),
+    legs: okLegs.map(l => { const f = flights.find(x => x.from === l.from && x.to === l.to); const a = airport(l.from), b = airport(l.to); return { km: a && b ? kmBetween(a, b) : null, booked: !!f, hasCost: !!f?.price || Number(bookings['leg-' + slug(l.from + '-' + l.to)]?.cost) > 0 } }),
+    byCat: budget.byCat, extras: Object.fromEntries(CATS.map(c => [c, budget.extra(c)])),
+  }), [japan, travelers, nights, budget, trip.est, stops, ptOf, bookings, lodgingKey, okLegs, flights, airport])
+  const rings = useMemo(() => {
+    const n = stops.length ? Math.min(placed + 1, 30) : 0
+    let shaped = 0
+    for (let i = 1; i <= n; i++) if (nodesOf(i).some(x => x.chosen.length)) shaped++
+    return progress({
+      datesSet: datesSure, legs: okLegs.length, legsBooked: okLegs.filter(l => flights.some(f => f.from === l.from && f.to === l.to)).length,
+      stops: stops.length, nightsPlaced: placed, nightsAvail: avail,
+      stays: stops.map(st => ({ picked: !!stayName(st), booked: lodgingBooked(st) })), days: n, daysShaped: shaped,
+      toBook: bookRows.filter(r => !r.booked).length, booked: bookRows.filter(r => r.booked).length,
+    })
+  }, [datesSure, okLegs, flights, stops, placed, avail, lodgingBooked, nodesOf, bookRows])
+
+  /* ----- voting as a swipe deck ----- */
+  const [deck, setDeck] = useState<{ stop?: string; intro?: boolean } | null>(null)
+  const toVote = useMemo(() => (uid ? live.filter(p => !voteOf(p, uid) && p.status !== 'Booked' && p.status !== 'Done') : []), [live, uid])
+
+  /* ----- notifications ----- */
+  const [push, setPush] = useState<PushState>('off')
+  const refreshPush = useCallback(() => { void pushLib.pushState().then(st => setPush(st === 'on' && !tripEntry(cloud.key)?.push ? 'ask' : st)) }, [cloud.key])
+  useEffect(() => { if (state === 'ready' && uid) refreshPush() }, [state, uid, refreshPush])
+  const enablePush = useCallback(async () => {
+    if (!backend || !uid || !cloud.key) return false
+    const r = await pushLib.subscribe(cloud.chan)
+    if ('error' in r) { if (r.error === 'blocked') { setPush('blocked'); notify('Notifications are blocked for this site. You can allow them in your browser settings.') } else notify('Couldn’t turn on notifications. Try again in a moment.'); return false }
+    try { await backend.rpc('save_push_sub', { p_person: uid, p_sub: r.sub }) } catch { notify('Couldn’t turn on notifications. Try again in a moment.'); return false }
+    cloud.patchTrip(cloud.key, { push: true, lastOpened: tripEntry(cloud.key)?.lastOpened })
+    setPush('on'); celebrate('lock', 'Notifications on')
+    return true
+  }, [backend, uid, cloud, notify, celebrate])
+  const disablePush = useCallback(async () => {
+    if (!backend || !cloud.key) return
+    const ep = await pushLib.currentEndpoint()
+    if (ep) try { await backend.rpc('delete_push_sub', { p_endpoint: ep }) } catch { /* the server drops dead subscriptions on its own */ }
+    cloud.patchTrip(cloud.key, { push: false, lastOpened: tripEntry(cloud.key)?.lastOpened })
+    if (!cloud.trips.some(t => t.key !== cloud.key && t.push)) await pushLib.unsubscribe()
+    setPush('ask'); notify('Notifications are off for this trip.')
+  }, [backend, cloud, notify])
 
   /* ----- small bits of screen state the guide and the canvas share ----- */
   const [later, setLater] = useState<string[]>([])
@@ -798,7 +1115,23 @@ export function useTripStore() {
   const [ideasFor, setIdeasFor] = useState<string | null>(null)
   const [barAsk, setBarAsk] = useState<'' | 'dates' | 'from'>('')   // the guide can ask the flight bar to open a field
 
+  /* Open the catch-up on arrival when there is something to see, once. A notification asks for it by name. */
+  const autoOpened = useRef('')
+  useEffect(() => {
+    if (!actLoaded || !uid || welcomeOn || wizardOpen || needWho) return
+    if (wantCatchup) { setWantCatchup(false); setViewer({}); autoOpened.current = cloud.key + uid; return }
+    if (autoOpened.current === cloud.key + uid) return
+    autoOpened.current = cloud.key + uid
+    if (cards.length && prevSeen != null) setViewer({})
+  }, [actLoaded, uid, welcomeOn, wizardOpen, needWho, wantCatchup, cards.length, prevSeen, cloud.key])
+
   return {
+    reactions, react, commentsOf, addComment, targetLabel, polls, openPolls, askPoll, votePoll, lockPoll,
+    cards, unseen, stories, gotChange, viewer, setViewer, closeViewer, actMore, tab, tabDots, follow, followTarget,
+    entry, trips: cloud.trips, welcomeOn, finishWelcome, inviter, refreshTrips, goLanding: cloud.home, forgetTrip: cloud.forget,
+    wizardOpen, setWizardOpen, wizStep, wizardPending, setWizard, createTrip, creating, duplicateTrip, switchTrip, exportText,
+    setup, role,
+    est, rings, deck, setDeck, toVote, push, enablePush, disablePush, pushConfigured: pushLib.pushConfigured(), celebration, celebrate, chan: cloud.chan, actLoaded,
     state, loading, ro, canEdit, sync, uid, me, friend, friendName, people, persons, who, nameOf, peers, needWho, joinAs, joinNew,
     tripKey: cloud.key, invite: cloud.key ? inviteLink(cloud.key) : '', leave: cloud.leave, retry: () => backend?.retry(), offline,
     toasts, notify, dismiss, guard, copy,
@@ -811,7 +1144,7 @@ export function useTripStore() {
     japan, legs, okLegs, airports, airport, arrive, depart, startPt, endPt, setFlightPlan, saveFlight, removeFlight,
     saveStay, toggleShort, voteShort, addCand, voteCand, pickCand, dropCand,
     maps, apiKey, mapId, mapsReady: !!mapsDoc,
-    activity, isNew, prevSeen, catchUp, caughtUp, seeLive, ago, wrote, undoOps, erase,
+    isNew, prevSeen, ago, wrote, undoOps, erase,
     focus, setFocus, guideOpen, setGuideOpen, later, setLater, capture, setCapture, draft, setDraft,
     finder, setFinder, flightForm, setFlightForm, ideasFor, setIdeasFor, barAsk, setBarAsk,
   }

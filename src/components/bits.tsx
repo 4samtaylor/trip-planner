@@ -94,12 +94,22 @@ export function SyncBadge() {
   return <span className={'sync ' + sync} role="status" aria-live="polite">{icon}{text}</span>
 }
 
-export function Toasts() {
-  const { toasts, dismiss } = useStore()
+/* `quiet` leaves out the Undo toasts, for screens (the wizard) that already show what you just did. */
+export function Toasts({ quiet }: { quiet?: boolean } = {}) {
+  const st = useStore()
+  const dismiss = st.dismiss
+  const all = quiet ? st.toasts.filter(t => !t.undo) : st.toasts
+  /* On a phone there is room for one. The newest shows; any still waiting take their turn after it. */
+  const phone = (() => { try { return matchMedia('(max-width: 640px)').matches } catch { return false } })()
+  /* Your own Undo is never buried by news from someone else. */
+  const undo = all.filter(t => t.undo)
+  const newest = all[all.length - 1]
+  const toasts = phone ? (newest?.act && undo.length ? undo.slice(-1) : all.slice(-1)) : all
   return <div className="toasts" role="status" aria-live="polite">
     {toasts.map(t => <div className="toast" key={t.id}>
       <span>{t.msg}</span>
       {t.undo && <button type="button" onClick={() => { const u = t.undo!; dismiss(t.id); u() }}>Undo</button>}
+      {t.act && <button type="button" onClick={() => { const r = t.act!.run; dismiss(t.id); r() }}>{t.act.label}</button>}
     </div>)}
   </div>
 }

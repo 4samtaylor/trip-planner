@@ -16,6 +16,8 @@
     city('city_kanazawa', 'Kanazawa', 36.5613, 136.6562, 'Japan', 'JP', 'Ishikawa'), city('city_nagoya', 'Nagoya', 35.1815, 136.9066, 'Japan', 'JP', 'Aichi'), city('city_kobe', 'Kobe', 34.6901, 135.1955, 'Japan', 'JP'),
     city('city_lisbon', 'Lisbon', 38.7223, -9.1393, 'Portugal', 'PT'), city('city_porto', 'Porto', 41.1579, -8.6291, 'Portugal', 'PT'), city('city_seville', 'Seville', 37.3891, -5.9845, 'Spain', 'ES'),
   ]
+  const country = (cc, name, lat, lng) => reg({ id: 'country_' + cc.toLowerCase(), name, lat, lng, types: ['country', 'political'], primaryType: 'country', address: name, country: cc, secondary: 'Country' })
+  const COUNTRIES = [country('JP', 'Japan', 36.2, 138.2), country('PT', 'Portugal', 39.6, -8), country('IT', 'Italy', 42.8, 12.6), country('ES', 'Spain', 40.2, -3.6)]
   const SIGHTS = [
     reg({ id: 'poi_fuji', name: 'Mount Fuji', lat: 35.3606, lng: 138.7274, types: ['tourist_attraction', 'natural_feature_x'], primaryType: 'tourist_attraction', address: 'Kitayama, Fujinomiya, Shizuoka, Japan', country: 'JP', secondary: 'Shizuoka, Japan', rating: 4.6, count: 12840 }),
     reg({ id: 'poi_fushimi', name: 'Fushimi Inari Taisha', lat: 34.9671, lng: 135.7727, types: ['tourist_attraction', 'place_of_worship'], primaryType: 'tourist_attraction', address: '68 Fukakusa Yabunouchicho, Kyoto, Japan', country: 'JP', secondary: 'Kyoto, Japan', rating: 4.6, count: 71200 }),
@@ -100,7 +102,8 @@
     async fetchAutocompleteSuggestions(req) {
       log('autocomplete', { input: req.input, hasToken: !!req.sessionToken })
       const q = String(req.input || '').toLowerCase()
-      const hits = [...CITIES, ...SIGHTS].filter(d => d.name.toLowerCase().split(/\s+/).some(w => w.startsWith(q)) || d.name.toLowerCase().startsWith(q) || (q.includes('fuji') && d.id === 'poi_fuji'))
+      const pool = (req.includedPrimaryTypes || []).includes('country') ? COUNTRIES : [...CITIES, ...SIGHTS]
+      const hits = pool.filter(d => d.name.toLowerCase().split(/\s+/).some(w => w.startsWith(q)) || d.name.toLowerCase().startsWith(q) || (q.includes('fuji') && d.id === 'poi_fuji'))
       return { suggestions: hits.slice(0, 5).map(d => ({ placePrediction: { placeId: d.id, text: { text: d.name + ', ' + d.secondary }, mainText: { text: d.name }, secondaryText: { text: d.secondary }, types: d.types, toPlace: () => new Place({ id: d.id }) } })) }
     },
   }

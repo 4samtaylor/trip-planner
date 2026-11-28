@@ -1,4 +1,4 @@
-# Trip planner v4: deploying and going live
+# Trip planner v5: deploying and going live
 
 A static site (Vite + React + TypeScript). It talks to one Supabase project for the shared plan and, once a key
 is added, to Google Maps for the live map and search. No server of its own.
@@ -100,3 +100,18 @@ is visible, and fully on focus and on reconnect.
 2. Settings: paste the Maps key. The map should appear within a second or two.
 3. Set From, To and Dates in the bar at the top. "Find flights" should open Google Flights with the search filled.
 4. Copy the invite link and send it to the other traveller.
+
+## 6. What v5 adds to the deploy
+
+- **More SQL functions.** The site now also calls `create_trip`, `trip_info`, `get_activity`, `save_push_sub`, `delete_push_sub`,
+  and passes `p_by` to `delete_doc`. All must be executable by `anon`.
+- **Notifications.** `VITE_VAPID_PUBLIC_KEY` is read at build time (it is in `.env.production`, and it is public by design).
+  With it empty, every notification control is hidden. The private key lives only in the Edge Function secrets.
+- **Edge Function.** `supabase/functions/notify/index.ts` sends the digest. Check the table and column names in the block at
+  the top of that file against the database, then `supabase functions deploy notify` and set the secrets
+  `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Schedule it with `supabase/notify-cron.sql`.
+- **Installable.** `public/manifest.webmanifest`, `public/icon-192.png`, `public/icon-512.png` and `public/sw.js` ship in `dist/`.
+  The worker only shows notifications; it caches nothing.
+- **Many trips.** New trips are made from the site. Each device keeps its own list in `localStorage` (`tp:trips`).
+  A new trip copies the Maps key from the last trip opened on that device.
+- **Tests.** `npm run test:e2e` runs both `tests/e2e.py` (v4 flows) and `tests/e2e_v5.py` (v5 flows).

@@ -50,7 +50,7 @@ export function checkPlan(s: Store): Finding[] {
   })
 
   /* disagreements */
-  if (s.splits.length && !skippedCh(5)) out.push({ id: 'splits', tone: 'warn', text: 'You disagree on ' + s.splits.length + (s.splits.length === 1 ? ' idea: ' + s.splits[0].name + '.' : ' ideas.'), detail: 'Settle them before you book around them.', fix: { label: 'Talk it through', run: () => { s.setLater([]); toStep('talk:' + s.splits[0].id)() } } })
+  if (s.splits.length && !skippedCh(5)) out.push({ id: 'splits', tone: 'warn', text: 'You disagree on ' + s.splits.length + (s.splits.length === 1 ? ' spot: ' + s.splits[0].name + '.' : ' spots.'), detail: 'Settle them before you book around them.', fix: { label: 'Talk it through', run: () => { s.setLater([]); toStep('talk:' + s.splits[0].id)() } } })
 
   /* days: closures, wrong time of day, pace, meal gaps */
   const anyPlanned = s.live.some(p => p.day)

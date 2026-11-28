@@ -6,7 +6,8 @@ import { CATS } from '../lib/rules'
 import { stayName } from '../lib/plan'
 import type { BookRow } from '../lib/rules'
 import type { Expense } from '../lib/types'
-import { Avatar, Empty, Head } from '../components/bits'
+import { Avatar, CopyText, Empty, Head } from '../components/bits'
+import { JPY_PER_USD } from '../lib/estimate'
 import { Field } from '../components/Field'
 
 function Row({ r }: { r: BookRow }) {
@@ -23,10 +24,11 @@ function Row({ r }: { r: BookRow }) {
   return <li className={'brow ' + r.tone + (r.booked ? ' booked' : '')} data-key={r.key}>
     <label className="bcheck"><input type="checkbox" checked={r.booked} disabled={ro} onChange={toggle} aria-label={(r.booked ? 'Booked: ' : 'Mark booked: ') + r.item} /></label>
     <div className="bitem">
-      <b>{s.isNew(b) && <i className="newdot" />}{r.item}</b>
+      <b>{s.isNew(b, 'wallet') && <i className="newdot" />}{r.item}</b>
       {r.note && <span className="bnote">{r.note}</span>}
       {r.hint && !r.booked && <span className="bnote hint-act">{r.hint}</span>}
       {stop && <a className="bnote blink" href={'#stop/' + stop.id} onClick={e => { e.preventDefault(); s.go({ name: 'stop', id: stop.id }) }}>{stayName(stop) ? 'Open the stay' : 'Find a hotel'}</a>}
+      {r.place && <button type="button" className="link bnote blink" onClick={() => s.followTarget('place:' + r.place!.id)}>See the spot</button>}
       {r.flight && <button type="button" className="link bnote blink" onClick={() => { s.closeSheet(); s.setFlightForm({ flight: r.flight }) }}>Flight details</button>}
     </div>
     <div className="bwhen">
@@ -59,8 +61,8 @@ function Timeline() {
   todo.forEach(r => { counts[r.owner || ''] = (counts[r.owner || ''] || 0) + 1 })
   const ids = [...s.people, ''].filter((id, i, a) => a.indexOf(id) === i)
   return <section className="panel" id="sec-bookings">
-    <Head title="Booking timeline" sub={s.datesOk ? 'Sorted by what’s due first. Flights and stays you save show up here on their own.' : 'Set your trip dates and every deadline fills in.'}
-      right={!s.datesOk ? <button type="button" className="btn pri" onClick={() => { s.closeSheet(); s.go({ name: 'trip' }); s.setBarAsk('dates') }}>Choose dates</button> : undefined} />
+    <Head title="To book" sub={s.datesOk ? 'Sorted by what’s due first. Flights and stays you save show up here on their own.' : 'Set your trip dates and every deadline fills in.'}
+      right={!s.datesOk ? <button type="button" className="btn pri" onClick={() => { s.go({ name: 'trip' }); s.setBarAsk('dates') }}>Choose dates</button> : undefined} />
     <div className="split" aria-label="Who is booking what">
       <span className="split-l">Left to book</span>
       {ids.map(id => <span key={id || 'none'} className={'split-i' + (!id && counts[''] ? ' warn' : '')}><Avatar id={id || null} /> {id ? s.who(id) : 'Nobody'} <b>{counts[id] || 0}</b></span>)}
@@ -77,8 +79,26 @@ function Budget() {
   const { byCat, planned, booked, target, extra } = s.budget
   const t = s.travelers
   const each = (n: number) => (n ? money(n / t) + ' each' : ' ')
+  const e = s.est
+  const scale = Math.max(e.total, e.target, 1)
+  const pct = (n: number) => (n / scale) * 100 + '%'
+  const rate = (k: 'hotel' | 'food' | 'fun', label: string, unit: string) => <label className="rate"><span>{label}</span>
+    <Field type="number" value={s.trip.est?.[k] ?? ''} ro={ro} placeholder={String(Math.round(e.rates[k]))} label={label + ' estimate in dollars'} onSave={v => s.setTrip({ est: { [k]: v === '' ? null : Number(v) } })} /><small>{unit}</small></label>
   return <section className="panel" id="sec-budget">
-    <Head title="Budget" sub="Costs on bookings and places add up here. Use Extra for things that aren’t a booking, like food money." />
+    <Head title="Budget" sub="Costs on bookings and spots add up here. Anything not priced yet gets an estimate you can change." />
+    <div className="budget-snap wide" data-budget>
+      <p className="bs-top"><b>{money(e.total) === '–' ? '$0' : money(e.total)}</b><span>estimated total{t > 1 ? ' · ' + (money(e.perPerson) === '–' ? '$0' : money(e.perPerson)) + ' each' : ''}</span></p>
+      <div className="bs-bar" role="img" aria-label={money(e.booked) + ' booked, ' + money(e.planned) + ' planned, ' + money(e.estimated) + ' estimated'}>
+        <i className="bk" style={{ width: pct(e.booked) }} /><i className="pl" style={{ width: pct(e.planned) }} /><i className="es" style={{ width: pct(e.estimated) }} />
+        {e.target > 0 && <u style={{ left: pct(e.target) }} title={'Target ' + money(e.target)} />}
+      </div>
+      <ul className="bs-key"><li className="bk"><i />Booked<b>{money(e.booked)}</b></li><li className="pl"><i />Planned<b>{money(e.planned)}</b></li><li className="es"><i />Estimate<b>{money(e.estimated)}</b></li></ul>
+      {e.lines.some(l => l.estimated > 0) && <details className="est"><summary>How the estimate is made</summary>
+        <ul className="est-lines">{e.lines.filter(l => l.estimated > 0).map(l => <li key={l.cat}><span><b>{l.cat}</b><small>{l.note}</small></span><em>{money(l.estimated)} <i>estimate</i></em></li>)}</ul>
+        <div className="rates">{rate('hotel', 'Hotel', 'a room a night')}{rate('food', 'Food', 'a day each')}{rate('fun', 'Things to do', 'a day each')}</div>
+        <p className="hint">{s.japan ? 'Defaults for Japan: a ¥18,000 room and ¥6,000 of food a day each, at ¥' + JPY_PER_USD + ' to the dollar. ' : ''}Type your own numbers and the estimate follows. A price on a booking always replaces the guess.</p>
+      </details>}
+    </div>
     <div className="stats3">
       <label className="stat edit"><span>Target per person (USD)</span>
         <Field type="number" value={target ? Math.round(target / t) : ''} ro={ro} placeholder="e.g. 3500" label="Budget target per person" onSave={v => s.setTrip({ budget: v === '' ? null : Number(v) * t })} />
@@ -174,19 +194,37 @@ export function Checklist({ group }: { group: 'To do' | 'Pack' }) {
   </section>
 }
 
-const SECTIONS = [['sec-bookings', 'Bookings'], ['sec-budget', 'Budget'], ['sec-costs', 'Shared costs'], ['sec-check', 'To do']]
+/* Everything booked, as passes: the name, when, and the code in big type. Tap a code to copy it. */
+function Passes() {
+  const s = useStore()
+  const rows = s.bookRows.filter(r => r.booked)
+  if (!rows.length) return null
+  return <section className="panel" id="sec-booked">
+    <Head title="Booked" sub="Tap a code to copy it." />
+    <ul className="passes">{rows.map(r => { const stop = r.stop ? s.stops.find(x => x.id === r.stop || x.city === r.stop) : undefined; return <li key={r.key} className="bpass" data-pass={r.key}>
+      <span className="bpass-k">{r.flight ? 'Flight' : r.key.startsWith('lodging') ? 'Stay' : r.cat || 'Booking'}</span>
+      <b>{stop && stayName(stop) ? stayName(stop) : r.item}</b>
+      <small>{[stop && stayName(stop) ? stop.city : '', r.note && !(stop && stayName(stop)) ? r.note : '', r.owner ? s.who(r.owner) + ' booked' : '', r.cost ? money(r.cost) : ''].filter(Boolean).join(' · ')}</small>
+      {r.code ? <CopyText text={r.code} label={'confirmation code for ' + r.item} big /> : <span className="bpass-none">No code saved</span>}
+    </li> })}</ul>
+  </section>
+}
+
+const SECTIONS = [['sec-booked', 'Booked'], ['sec-bookings', 'To book'], ['sec-budget', 'Budget'], ['sec-costs', 'Shared costs']]
 
 export default function Book() {
   const s = useStore()
   const jump = (id: string) => { try { document.getElementById(id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }) } catch { /* fine */ } }
-  return <section className="book">
+  const has = (id: string) => id !== 'sec-booked' || s.bookRows.some(r => r.booked)
+  return <section className="book wallet" aria-label="Wallet">
+    <div className="page-h"><h2>Wallet</h2><p>What to book, what’s booked, and what it all costs.</p></div>
     <nav className="chips scroll jump" aria-label="Jump to section">
-      {SECTIONS.map(([id, label]) => <button key={id} type="button" className="chip" onClick={() => jump(id)}>{label}</button>)}
+      {SECTIONS.filter(([id]) => has(id)).map(([id, label]) => <button key={id} type="button" className="chip" onClick={() => jump(id)}>{label}</button>)}
     </nav>
+    <Passes />
     <Timeline />
     <Budget />
     <Costs />
-    <Checklist group="To do" />
     {s.japan && <section className="panel note" id="sec-rail">
       <Head title="Rail pass or single tickets?" />
       <p>A 7-day JR Pass (¥50,000) costs more than single tickets for Tokyo → Kyoto → Hiroshima → Osaka (~¥36–38k). Consider single tickets, or the Kansai-Hiroshima Area Pass (5 days, ¥17,000) for the western leg. Check <a href="https://japanrailpass.net" target="_blank" rel="noopener noreferrer">japanrailpass.net</a>.</p>

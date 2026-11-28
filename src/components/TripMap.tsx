@@ -146,7 +146,7 @@ export default function TripMap() {
     {sel0 && <div className="map-pop" role="status">
       <div>
         <b>{sel0.city}</b><span className="mp-n">{sel0.nightsText}</span>
-        <p>{sel0.vibe}. {ideasIn(sel0.city) ? ideasIn(sel0.city) + (ideasIn(sel0.city) === 1 ? ' idea' : ' ideas') + ' on your list.' : ''}</p>
+        <p>{sel0.vibe}. {ideasIn(sel0.city) ? ideasIn(sel0.city) + (ideasIn(sel0.city) === 1 ? ' spot' : ' spots') + ' on your list.' : ''}</p>
       </div>
       {hostOfSide(sel0.city)
           ? <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => { s.removeCity(sel0.city); setSel(null) }}>Remove day trip</button>
