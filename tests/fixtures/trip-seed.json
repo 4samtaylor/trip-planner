@@ -1,0 +1,658 @@
+{
+"places/p01": {
+"name": "Senso-ji",
+"city": "Tokyo",
+"type": "Historic",
+"note": "Asakusa. Tokyo's oldest temple. Walk in through Kaminarimon gate and the Nakamise shopping street. Go early morning or after dark to skip the crowds.",
+"url": "",
+"status": "Must-do",
+"order": 10,
+"votes": {
+"u_HIT9b_bCdteN1AVYKIJlrw": "yes"
+},
+"updatedBy": "u_HIT9b_bCdteN1AVYKIJlrw"
+},
+"places/p02": {
+"name": "Tokyo National Museum and Ueno Park",
+"city": "Tokyo",
+"type": "Historic",
+"note": "Ueno. Japan's best collection of samurai armor, swords and screens. About two hours, easy to pair with Senso-ji.",
+"url": "",
+"status": "Idea",
+"order": 20,
+"votes": {
+"u_HIT9b_bCdteN1AVYKIJlrw": "yes"
+},
+"updatedBy": "u_HIT9b_bCdteN1AVYKIJlrw"
+},
+"places/p03": {
+"name": "Meiji Jingu",
+"city": "Tokyo",
+"type": "Historic",
+"note": "Harajuku. Big Shinto shrine in a forest right next to Harajuku. Pair it with Takeshita Street and Omotesando.",
+"url": "",
+"status": "Must-do",
+"order": 30,
+"votes": {
+"u_HIT9b_bCdteN1AVYKIJlrw": "yes"
+},
+"updatedBy": "u_HIT9b_bCdteN1AVYKIJlrw"
+},
+"places/p04": {
+"name": "Shibuya Crossing and Shibuya Sky",
+"city": "Tokyo",
+"type": "Sight",
+"note": "Shibuya. The famous scramble crossing, then the open-air rooftop above it. Tickets open about 4 weeks ahead, book sunset slots the day they open. The roof closes in rain or strong wind.",
+"url": "",
+"status": "Idea",
+"order": 40,
+"votes": {}
+},
+"places/p05": {
+"name": "teamLab Planets",
+"city": "Tokyo",
+"type": "Experience",
+"note": "Toyosu. Walk-through digital art, barefoot and partly wading in water. Open through the end of 2027. Book 1 to 2 months ahead.",
+"url": "",
+"status": "Idea",
+"order": 50,
+"votes": {}
+},
+"places/p06": {
+"name": "Ghibli Museum",
+"city": "Tokyo",
+"type": "Experience",
+"note": "Mitaka. Tickets go on sale the 10th of each month for the following month and sell out fast. Set a reminder.",
+"url": "",
+"status": "Idea",
+"order": 60,
+"votes": {
+"u_HIT9b_bCdteN1AVYKIJlrw": "yes"
+},
+"updatedBy": "u_HIT9b_bCdteN1AVYKIJlrw"
+},
+"places/p07": {
+"name": "Tsukiji Outer Market",
+"city": "Tokyo",
+"type": "Food",
+"note": "Tsukiji. Street food breakfast: tamagoyaki, fresh sushi, grilled seafood. Go in the morning, it winds down by early afternoon.",
+"url": "",
+"status": "Idea",
+"order": 70,
+"votes": {}
+},
+"places/p08": {
+"name": "Cafe Mai:lish",
+"city": "Tokyo",
+"type": "Food",
+"note": "Akihabara. Classic maid cafe. 2F FH Kyowa Square Bldg, 3-6-2 Sotokanda. 8 min walk from JR Akihabara, 3 min from Suehirocho. English menu.",
+"url": "https://share.google/usdtZEhab1ZPdfigA",
+"status": "Idea",
+"order": 80,
+"votes": {}
+},
+"places/p09": {
+"name": "Akihabara",
+"city": "Tokyo",
+"type": "Shopping",
+"note": "Anime, games, retro consoles and arcades. Do it the same day as Cafe Mai:lish.",
+"url": "",
+"status": "Idea",
+"order": 90,
+"votes": {}
+},
+"places/p10": {
+"name": "Omoide Yokocho",
+"city": "Tokyo",
+"type": "Nightlife",
+"note": "Shinjuku. Lantern-lit yakitori alley right by Shinjuku Station. Grab a stool, order skewers and a beer.",
+"url": "",
+"status": "Idea",
+"order": 100,
+"votes": {}
+},
+"places/p11": {
+"name": "Golden Gai",
+"city": "Tokyo",
+"type": "Nightlife",
+"note": "Shinjuku. 200-plus tiny bars, most seat under ten people. Some charge a cover, check the sign on the door.",
+"url": "",
+"status": "Idea",
+"order": 110,
+"votes": {}
+},
+"places/p12": {
+"name": "Shinjuku Gyoen",
+"city": "Tokyo",
+"type": "Nature",
+"note": "Shinjuku. Big, calm garden in the middle of the city. One of the best cherry blossom spots in spring.",
+"url": "",
+"status": "Idea",
+"order": 120,
+"votes": {}
+},
+"places/p13": {
+"name": "Mt. Fuji and Lake Kawaguchiko",
+"city": "Kawaguchiko",
+"type": "Day trip",
+"note": "About 2 hours from Tokyo by bus or train. Chureito Pagoda is the classic Fuji photo. Fuji hides in clouds a lot, so check the forecast the night before. Pick this or Hakone, not both.",
+"url": "",
+"status": "Idea",
+"order": 130,
+"votes": {}
+},
+"places/p14": {
+"name": "Hakone loop",
+"city": "Hakone",
+"type": "Day trip",
+"note": "Train, cable car, ropeway over the steaming Owakudani valley, then a boat across Lake Ashi. The Hakone Freepass covers it. Best as an overnight with an onsen.",
+"url": "",
+"status": "Idea",
+"order": 140,
+"votes": {}
+},
+"places/p15": {
+"name": "Tenzan Tohji-kyo",
+"city": "Hakone",
+"type": "Onsen",
+"note": "Day-use bath in Okuyumoto, all natural spring water, surrounded by forest. About 85 min from Tokyo. Tattoo rules here have changed over time, so check the official site before going.",
+"url": "",
+"status": "Idea",
+"order": 150,
+"votes": {}
+},
+"places/p16": {
+"name": "Ryokan night with kaiseki dinner",
+"city": "Hakone",
+"type": "Hotel",
+"note": "One night in an onsen ryokan with dinner and breakfast included. The best onsen experience for a first trip. Book 2 to 3 months ahead.",
+"url": "",
+"status": "Idea",
+"order": 160,
+"votes": {}
+},
+"places/p17": {
+"name": "Fushimi Inari Taisha",
+"city": "Kyoto",
+"type": "Historic",
+"note": "Thousands of orange torii gates up the mountain. Go at sunrise. The crowds thin out about halfway up.",
+"url": "",
+"status": "Must-do",
+"order": 170,
+"votes": {}
+},
+"places/p18": {
+"name": "Kiyomizu-dera",
+"city": "Kyoto",
+"type": "Historic",
+"note": "Higashiyama. Wooden temple on stilts with a view over the city. Walk down Sannenzaka and Ninenzaka afterward.",
+"url": "",
+"status": "Must-do",
+"order": 180,
+"votes": {}
+},
+"places/p19": {
+"name": "Kinkaku-ji",
+"city": "Kyoto",
+"type": "Historic",
+"note": "The Golden Pavilion. About an hour. On the north side of the city, so pair it with Ryoan-ji nearby.",
+"url": "",
+"status": "Must-do",
+"order": 190,
+"votes": {}
+},
+"places/p20": {
+"name": "Nijo Castle",
+"city": "Kyoto",
+"type": "Historic",
+"note": "The shogun's Kyoto palace, with 'nightingale floors' that squeak to warn of intruders.",
+"url": "",
+"status": "Idea",
+"order": 200,
+"votes": {}
+},
+"places/p21": {
+"name": "Arashiyama Bamboo Grove",
+"city": "Kyoto",
+"type": "Nature",
+"note": "Arashiyama. Go right at sunrise, it's packed by mid-morning. Add Tenryu-ji and a walk along the river.",
+"url": "",
+"status": "Idea",
+"order": 210,
+"votes": {}
+},
+"places/p22": {
+"name": "Philosopher's Path",
+"city": "Kyoto",
+"type": "Nature",
+"note": "Higashiyama. Canal-side walk between Ginkaku-ji and Nanzen-ji. Best in cherry blossom season or fall color.",
+"url": "",
+"status": "Idea",
+"order": 220,
+"votes": {}
+},
+"places/p23": {
+"name": "Gion",
+"city": "Kyoto",
+"type": "Sight",
+"note": "Old geisha district. Walk Hanamikoji in the evening. Some side lanes are closed to tourists now, so follow the signs and don't chase geiko for photos.",
+"url": "",
+"status": "Idea",
+"order": 230,
+"votes": {}
+},
+"places/p24": {
+"name": "Nishiki Market",
+"city": "Kyoto",
+"type": "Food",
+"note": "Covered market called 'Kyoto's kitchen.' Snack your way through. Many shops ask you to eat at the stall, not while walking.",
+"url": "",
+"status": "Idea",
+"order": 240,
+"votes": {}
+},
+"places/p25": {
+"name": "Pontocho",
+"city": "Kyoto",
+"type": "Nightlife",
+"note": "Lantern-lit alley along the Kamo River. In summer, eat on a riverside deck (kawayuka).",
+"url": "",
+"status": "Idea",
+"order": 250,
+"votes": {}
+},
+"places/p26": {
+"name": "Tea ceremony",
+"city": "Kyoto",
+"type": "Experience",
+"note": "Short tea ceremony class, around an hour. Lots of options in Gion and Higashiyama. Book a day or two ahead.",
+"url": "",
+"status": "Idea",
+"order": 260,
+"votes": {}
+},
+"places/p27": {
+"name": "Todai-ji",
+"city": "Nara",
+"type": "Historic",
+"note": "Giant bronze Buddha in a huge wooden hall, plus the deer in Nara Park. Easy half-day trip from Kyoto or Osaka.",
+"url": "",
+"status": "Must-do",
+"order": 270,
+"votes": {}
+},
+"places/p28": {
+"name": "Kasuga Taisha",
+"city": "Nara",
+"type": "Historic",
+"note": "Lantern-lined shrine about a 20 minute walk through the deer park from Todai-ji. Makes Nara a full half day.",
+"url": "",
+"status": "Idea",
+"order": 280,
+"votes": {}
+},
+"places/p29": {
+"name": "Osaka Castle",
+"city": "Osaka",
+"type": "Historic",
+"note": "Big park around a rebuilt castle tower with a museum inside. If you're doing Himeji, the grounds are the highlight here.",
+"url": "",
+"status": "Idea",
+"order": 290,
+"votes": {}
+},
+"places/p30": {
+"name": "Dotonbori",
+"city": "Osaka",
+"type": "Food",
+"note": "Osaka's neon food street. Takoyaki, kushikatsu, and a photo with the Glico running man sign.",
+"url": "",
+"status": "Idea",
+"order": 300,
+"votes": {}
+},
+"places/p31": {
+"name": "Shinsekai and Tsutenkaku",
+"city": "Osaka",
+"type": "Food",
+"note": "Retro neighborhood and the home of kushikatsu (fried skewers). Less polished than Dotonbori, best at night.",
+"url": "",
+"status": "Idea",
+"order": 310,
+"votes": {}
+},
+"places/p32": {
+"name": "Kuromon Market",
+"city": "Osaka",
+"type": "Food",
+"note": "Open since 1902. Seafood, wagyu skewers and fruit. Pricey and touristy now: fine for a look, but eat better and cheaper in Dotonbori or Shinsekai.",
+"url": "",
+"status": "Idea",
+"order": 320,
+"votes": {}
+},
+"places/p33": {
+"name": "Hozenji Yokocho",
+"city": "Osaka",
+"type": "Nightlife",
+"note": "Quiet stone-paved alley behind Hozenji Temple, a few minutes from Dotonbori. Small izakayas.",
+"url": "",
+"status": "Idea",
+"order": 330,
+"votes": {}
+},
+"places/p34": {
+"name": "Universal Studios Japan",
+"city": "Osaka",
+"type": "Experience",
+"note": "Super Nintendo World and Harry Potter. Tickets open 60 days out. On busy days Nintendo World needs a timed entry or Express Pass. A full day.",
+"url": "",
+"status": "Idea",
+"order": 340,
+"votes": {}
+},
+"places/p35": {
+"name": "Arima Onsen",
+"city": "Kobe",
+"type": "Onsen",
+"note": "Easy day trip from Osaka or Kobe (about 30 min from Kobe). Kin no Yu (brown water) and Gin no Yu (clear) are tattoo-friendly. Kin no Yu closes the 2nd and 4th Tuesday, Gin no Yu the 1st and 3rd.",
+"url": "",
+"status": "Idea",
+"order": 350,
+"votes": {}
+},
+"places/p36": {
+"name": "Kinosaki Onsen",
+"city": "Kinosaki",
+"type": "Onsen",
+"note": "Onsen town with 7 public bathhouses you walk between in a yukata. All tattoo-friendly. About 2.5 hrs from Kyoto, so plan an overnight. Only fits if you add 2 days.",
+"url": "",
+"status": "Idea",
+"order": 360,
+"votes": {}
+},
+"places/p37": {
+"name": "Himeji Castle",
+"city": "Himeji",
+"type": "Historic",
+"note": "Japan's best original castle. On the shinkansen line between Osaka and Hiroshima, so stop on the way and use the station lockers. Plan 2 to 3 hours. Entry is 2,500 yen for visitors.",
+"url": "",
+"status": "Must-do",
+"order": 370,
+"votes": {}
+},
+"places/p38": {
+"name": "Peace Memorial Park and Museum",
+"city": "Hiroshima",
+"type": "Historic",
+"note": "A-Bomb Dome, the park and the museum. Plan half a day, it's heavy. Nagataya is right next to it for lunch. Buy museum tickets online ahead, up to 90 days out.",
+"url": "",
+"status": "Must-do",
+"order": 380,
+"votes": {}
+},
+"places/p39": {
+"name": "Shukkeien Garden",
+"city": "Hiroshima",
+"type": "Nature",
+"note": "Small landscape garden about 10 minutes from Hiroshima Station. A quiet reset after the Peace Museum.",
+"url": "",
+"status": "Idea",
+"order": 390,
+"votes": {}
+},
+"places/p40": {
+"name": "Nagataya",
+"city": "Hiroshima",
+"type": "Food",
+"note": "Hiroshima-style okonomiyaki, 2 min walk from Genbaku Dome-mae Station. No reservations, expect a wait. Closed Tuesdays and some Wednesdays, so check before going.",
+"url": "",
+"status": "Idea",
+"order": 400,
+"votes": {}
+},
+"places/p41": {
+"name": "Hassho",
+"city": "Hiroshima",
+"type": "Food",
+"note": "The local legend for okonomiyaki. Order the Soba Niku Tama. Dinner only, opens late afternoon. Closed Mondays and some Tuesdays. Lines are common.",
+"url": "",
+"status": "Idea",
+"order": 410,
+"votes": {}
+},
+"places/p42": {
+"name": "Okonomimura",
+"city": "Hiroshima",
+"type": "Food",
+"note": "Three floors of small okonomiyaki counters near Hatchobori. Open for lunch, so it's the backup when Nagataya's line is long or Hassho is closed.",
+"url": "",
+"status": "Idea",
+"order": 420,
+"votes": {}
+},
+"places/p43": {
+"name": "Itsukushima Shrine",
+"city": "Miyajima",
+"type": "Historic",
+"note": "The floating torii gate. Short train and ferry from Hiroshima. High tide for the floating look, low tide to walk out to the gate.",
+"url": "",
+"status": "Must-do",
+"order": 430,
+"votes": {}
+},
+"places/p44": {
+"name": "Miyajima oysters and momiji manju",
+"city": "Miyajima",
+"type": "Food",
+"note": "Grilled oysters and maple-leaf cakes along the main street on the way to the shrine. Try anago-meshi (eel rice) for lunch.",
+"url": "",
+"status": "Idea",
+"order": 440,
+"votes": {}
+},
+"places/p45": {
+"name": "Mt. Misen",
+"city": "Miyajima",
+"type": "Nature",
+"note": "Ropeway most of the way up, then a short hike to views over the Seto Inland Sea. Friendly deer on the island too.",
+"url": "",
+"status": "Idea",
+"order": 450,
+"votes": {}
+},
+"checklist/c01": {
+"text": "Check passport expiration",
+"group": "To do",
+"done": false,
+"order": 10
+},
+"checklist/c02": {
+"text": "Pick travel dates",
+"group": "To do",
+"done": false,
+"order": 20
+},
+"checklist/c03": {
+"text": "Book flights",
+"group": "To do",
+"done": false,
+"order": 30
+},
+"checklist/c04": {
+"text": "Book lodging",
+"group": "To do",
+"done": false,
+"order": 40
+},
+"checklist/c05": {
+"text": "Decide on rail pass vs. single tickets",
+"group": "To do",
+"done": false,
+"order": 50
+},
+"checklist/c06": {
+"text": "Book timed tickets: Ghibli, Shibuya Sky, teamLab, USJ, Peace Museum",
+"group": "To do",
+"done": false,
+"order": 60
+},
+"checklist/c07": {
+"text": "Get travel insurance",
+"group": "To do",
+"done": false,
+"order": 70
+},
+"checklist/c08": {
+"text": "Set up Visit Japan Web (entry QR code and tax-free refunds, claimed at the airport)",
+"group": "To do",
+"done": false,
+"order": 80
+},
+"checklist/c09": {
+"text": "Add Suica to your phone wallet",
+"group": "To do",
+"done": false,
+"order": 90
+},
+"checklist/c10": {
+"text": "Bring a no-foreign-fee card plus a debit card for 7-Eleven ATMs",
+"group": "To do",
+"done": false,
+"order": 100
+},
+"checklist/c11": {
+"text": "Passport",
+"group": "Pack",
+"done": false,
+"order": 110
+},
+"checklist/c12": {
+"text": "Printed bookings / confirmations",
+"group": "Pack",
+"done": false,
+"order": 120
+},
+"checklist/c13": {
+"text": "Coin purse",
+"group": "Pack",
+"done": false,
+"order": 130
+},
+"checklist/c14": {
+"text": "Comfortable walking shoes",
+"group": "Pack",
+"done": false,
+"order": 140
+},
+"checklist/c15": {
+"text": "Portable charger",
+"group": "Pack",
+"done": false,
+"order": 150
+},
+"checklist/c16": {
+"text": "Phone charger",
+"group": "Pack",
+"done": false,
+"order": 160
+},
+"checklist/c17": {
+"text": "Small hand towel",
+"group": "Pack",
+"done": false,
+"order": 170
+},
+"checklist/c18": {
+"text": "Small bag for carrying trash",
+"group": "Pack",
+"done": false,
+"order": 180
+},
+"decisions/q01": {
+"q": "When are we going?",
+"a": "",
+"order": 10
+},
+"decisions/q02": {
+"q": "Which route: short or long?",
+"a": "",
+"order": 20
+},
+"decisions/q03": {
+"q": "What's our budget each?",
+"a": "",
+"order": 30
+},
+"decisions/q04": {
+"q": "Hotels, ryokan, or a mix?",
+"a": "",
+"order": 40
+},
+"decisions/q05": {
+"q": "Any tattoos? (some onsen don't allow them)",
+"a": "",
+"order": 50
+},
+"decisions/q06": {
+"q": "Just the two of us, or anyone else?",
+"a": "",
+"order": 60
+},
+"trip/main": {
+"budget": null,
+"cityPicks": {
+"Hakone": {
+"u_HIT9b_bCdteN1AVYKIJlrw": true
+},
+"Osaka": {
+"u_HIT9b_bCdteN1AVYKIJlrw": true
+},
+"Tokyo": {
+"u_HIT9b_bCdteN1AVYKIJlrw": true
+}
+},
+"flyIn": "Tokyo",
+"flyOut": "Osaka",
+"guide": {
+"days:tokyo": "skipped",
+"nights": "done",
+"route": "done",
+"stay:hakone": "done",
+"stay:osaka": "done",
+"stay:tokyo": "done"
+},
+"length": "short",
+"season": "spring",
+"name": "Japan 2027",
+"updatedBy": "u_HIT9b_bCdteN1AVYKIJlrw"
+},
+"stops/tokyo": {
+"area": "Shinjuku",
+"city": "Tokyo",
+"nights": 3,
+"order": 10,
+"sideTrips": [],
+"updatedBy": "u_HIT9b_bCdteN1AVYKIJlrw"
+},
+"stops/hakone": {
+"area": "Gora ryokan",
+"city": "Hakone",
+"nights": 1,
+"order": 20,
+"sideTrips": [],
+"updatedBy": "u_HIT9b_bCdteN1AVYKIJlrw"
+},
+"stops/osaka": {
+"area": "Namba",
+"city": "Osaka",
+"nights": 1,
+"order": 30,
+"sideTrips": [],
+"updatedBy": "u_HIT9b_bCdteN1AVYKIJlrw"
+},
+"people/u_HIT9b_bCdteN1AVYKIJlrw": {
+"name": "Samuel",
+"color": "indigo"
+}
+}

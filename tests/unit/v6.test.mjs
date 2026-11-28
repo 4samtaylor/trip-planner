@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import { FakeDb } from '../fake/core.mjs'
 import * as D from '../../src/lib/decide.ts'
 
-const SEED = JSON.parse(fs.readFileSync(new URL('../../seed-export.json', import.meta.url)))
+const SEED = JSON.parse(fs.readFileSync(new URL('../fixtures/trip-seed.json', import.meta.url)))
 const SAM = 'u_HIT9b_bCdteN1AVYKIJlrw'
 const PTS = { tokyo: { lat: 35.68, lng: 139.76 }, hakone: { lat: 35.23, lng: 139.03 }, osaka: { lat: 34.7, lng: 135.5 }, kyoto: { lat: 35.01, lng: 135.76 } }
 const ctx = { suggestNights: c => ({ tokyo: 3, kyoto: 3, osaka: 1, hakone: 1 })[c.toLowerCase()] || 2, pt: c => PTS[c.toLowerCase()] || null, when: 1000 }
