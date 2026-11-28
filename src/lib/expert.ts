@@ -208,7 +208,9 @@ export const areasFor = (city: string): Area[] => AREAS[city] || GENERIC_AREAS
 
 /* What to look for in each part of the day. Types are Google place types; chips run a text search. */
 export type FindChip = { label: string; types?: string[]; text?: string }
-export type SlotFind = { types: string[]; ideaTypes: string[]; minute: number; noun: string; chips: FindChip[] }
+export type SlotFind = { types: string[]; anyType?: boolean; ideaTypes: string[]; minute: number; noun: string; chips: FindChip[] }
+/* Sights are matched on any of a place's types, so a shrine filed under "place of worship" still shows up. All are Places (New) Table A types. */
+const SIGHT_TYPES = ['tourist_attraction', 'museum', 'park', 'historical_landmark', 'buddhist_temple', 'shinto_shrine', 'hindu_temple', 'church', 'art_gallery', 'garden']
 const JP_FOOD: FindChip[] = [{ label: 'Ramen', types: ['ramen_restaurant'] }, { label: 'Sushi', types: ['sushi_restaurant'] }, { label: 'Izakaya', text: 'izakaya' }, { label: 'Yakitori', text: 'yakitori' }, { label: 'Tempura', text: 'tempura' }]
 const ANY_FOOD: FindChip[] = [{ label: 'Local food', text: 'local food restaurant' }, { label: 'Seafood', types: ['seafood_restaurant'] }, { label: 'Italian', types: ['italian_restaurant'] }, { label: 'Vegetarian', types: ['vegetarian_restaurant'] }]
 const SIGHTS = ['Historic', 'Sight', 'Nature', 'Experience', 'Onsen', 'Shopping', 'Day trip']
@@ -219,8 +221,8 @@ export function slotFind(slot: Slot, japan: boolean): SlotFind {
     case 'lunch': return { types: ['restaurant'], ideaTypes: ['Food'], minute: 12 * 60 + 30, noun: 'lunch spots', chips: japan ? JP_FOOD : ANY_FOOD }
     case 'dinner': return { types: ['restaurant'], ideaTypes: ['Food', 'Nightlife'], minute: 19 * 60, noun: 'dinner spots', chips: japan ? JP_FOOD : ANY_FOOD }
     case 'eve': return { types: ['bar', 'night_club'], ideaTypes: ['Nightlife'], minute: 21 * 60 + 30, noun: 'places for the night', chips: [{ label: 'Cocktails', text: 'cocktail bar' }, { label: japan ? 'Sake and whisky' : 'Wine bars', text: japan ? 'sake bar' : 'wine bar' }, { label: 'Live music', text: 'live music' }] }
-    case 'pm': return { types: ['tourist_attraction', 'museum', 'park'], ideaTypes: SIGHTS, minute: 15 * 60, noun: 'things to see', chips: sights }
-    default: return { types: ['tourist_attraction', 'museum', 'park'], ideaTypes: SIGHTS, minute: 10 * 60 + 30, noun: 'things to see', chips: sights }
+    case 'pm': return { types: SIGHT_TYPES, anyType: true, ideaTypes: SIGHTS, minute: 15 * 60, noun: 'things to see', chips: sights }
+    default: return { types: SIGHT_TYPES, anyType: true, ideaTypes: SIGHTS, minute: 10 * 60 + 30, noun: 'things to see', chips: sights }
   }
 }
 /* Rating that respects the crowd: 4.9 from 12 people sits below 4.6 from 3,000. */

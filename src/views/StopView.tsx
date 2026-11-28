@@ -5,7 +5,8 @@ import { useStore } from '../store'
 import { useFocusPin, useScene } from '../components/LiveMap'
 import type { Pin, Scene } from '../components/LiveMap'
 import { CopyText } from '../components/bits'
-import { MiniVote, Rating, VoteDots } from '../components/ui'
+import { MiniVote, Photos, Rating, VoteDots } from '../components/ui'
+import type { Photo } from '../lib/gmaps'
 import { Field } from '../components/Field'
 import { Stepper } from '../components/Guide'
 import { CANDS, LUGGAGE_TIP, STAY_TIP, areasFor, candOf, nightsAdvice, weighted } from '../lib/expert'
@@ -72,7 +73,7 @@ function HotelDetail({ stop, spot, onClose }: { stop: Stop; spot: Spot; onClose?
   const s = useStore()
   const g = s.maps.status === 'ready' ? s.maps.g : null
   const [more, setMore] = useState<Spot | null>(null)
-  const [photos, setPhotos] = useState<string[] | null>(null)
+  const [photos, setPhotos] = useState<Photo[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [booking, setBooking] = useState(false)
   useEffect(() => { let on = true; setMore(null); setPhotos(null); if (g && spot.placeId) placeDetails(g, spot.placeId).then(d => { if (on) setMore(d) }).catch(() => {}); return () => { on = false } }, [g, spot.placeId])
@@ -89,7 +90,7 @@ function HotelDetail({ stop, spot, onClose }: { stop: Stop; spot: Spot; onClose?
       {web && <a href={web} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden />Website</a>}
       {g && spot.placeId && !photos && <button type="button" className="link" disabled={busy} onClick={showPhotos}><Images size={14} aria-hidden />{busy ? 'Loading…' : 'Photos'}</button>}
     </p>
-    {photos && (photos.length ? <div className="hd-photos">{photos.map((u, i) => <img key={i} src={u} alt={'Photo ' + (i + 1) + ' of ' + spot.name} loading="lazy" />)}</div> : <p className="muted small">No photos for this one.</p>)}
+    {photos && <Photos list={photos} name={spot.name} />}
     <div className="hd-prices">
       <span className="fl-t">Check prices{d ? ' for ' + fmtDay(d.from).replace(/^\w+, /, '') + ' to ' + fmtDay(d.to).replace(/^\w+, /, '') : ''}, {s.travelers} {s.travelers === 1 ? 'traveler' : 'travelers'}</span>
       <div className="chips">
@@ -150,7 +151,7 @@ export default function StopView({ id }: { id: string }) {
     if (!g) { s.notify('Add a Google Maps key in Settings to search hotels here.'); return }
     setBusy(true); setSel(null)
     try {
-      const list = await textSearch(g, { query: text, type: 'lodging', center: center || undefined, radius: 6000, max: 12 })
+      const list = await textSearch(g, { query: text, type: 'lodging', center: center || undefined, radius: 6000 })
       setRes({ label, list: list.slice().sort((a, b) => weighted(b) - weighted(a)) })
     } catch { s.notify('The hotel search didn’t answer. Try again in a moment.') } finally { setBusy(false) }
   }

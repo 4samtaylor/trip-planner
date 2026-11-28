@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { inviteLink, stripNulls, useCloud, useCol, useDocData } from './lib/cloud'
+import { PATH_OK, safeId } from './lib/backend'
 import { addDays, ago, daysBetween, parseYmd, today, weekday } from './lib/dates'
 import { consensus, isMust, isPicked, voteOf } from './lib/logic'
 import { CATS, CAT_OF, LINE, RULES, bookingKey, buildBookRows, dirUrl, isBooked, leg, slug, transitUrl } from './lib/rules'
@@ -126,6 +127,7 @@ export function useTripStore() {
     if (c === 'not_granted') notify('This link doesn’t open a trip, so changes won’t save.')
     else if (c === 'unavailable') notify('Can’t reach the shared plan right now. Try again in a moment.')
     else if (c === 'gone') notify('That was removed a moment ago, so there was nothing to change.')
+    else if (c === 'invalid_argument') notify(/too_big|too large/.test(String(e?.message)) ? 'That’s too big to save. Try trimming a note or two.' : 'Couldn’t save that. Something in it isn’t allowed.')
     else notify('That didn’t save. Try again in a moment.')
   }, [notify])
 
@@ -149,6 +151,7 @@ export function useTripStore() {
     const existed = existsRef.current(path)
     setPending(n => n + 1); setWrote(true)
     try {
+      if (!PATH_OK.test(path)) throw Object.assign(new Error('invalid_path'), { code: 'invalid_argument' })
       if (o.create === true) await db.doc(path).set(stripNulls(full))
       else if (o.create === 'ifMissing' || !existed) await db.doc(path).merge(full)
       else {
@@ -169,7 +172,7 @@ export function useTripStore() {
   const erase = useCallback(async (path: string): Promise<boolean> => {
     if (!db || !cloud.uid || ro) return false
     setPending(n => n + 1); setWrote(true)
-    try { await db.doc(path).delete(); return true }
+    try { if (!PATH_OK.test(path)) throw Object.assign(new Error('invalid_path'), { code: 'invalid_argument' }); await db.doc(path).delete(); return true }
     catch (e) { fail(e); return false }
     finally { setPending(n => n - 1) }
   }, [db, cloud.uid, ro, fail])
@@ -372,7 +375,7 @@ export function useTripStore() {
   const stays = useMemo(() => Object.fromEntries(stops.filter(s => stayName(s)).map(s => [s.city, stayName(s)])), [stops])
   const bookRows = useMemo(() => buildBookRows({
     places, days, nDays, bookings, start: datesSure ? start : null, end: datesSure ? end || null : null, picked: isPicked,
-    bases: stops.length ? stops.map(s => s.city) : undefined, stays, japan, travelers, legs: okLegs, booked: flights,
+    bases: stops.length ? stops.map(s => s.city) : undefined, baseIds: stops.map(s => safeId(s.id) || 'stop'), stays, japan, travelers, legs: okLegs, booked: flights,
   }), [places, days, nDays, bookings, start?.getTime(), end?.getTime(), datesSure, stops, stays, japan, travelers, okLegs, flights]) // eslint-disable-line react-hooks/exhaustive-deps
   const placeBooked = useCallback((p: Place) => isBooked(bookings[bookingKey(p)], p), [bookings])
   const myMust = useMemo(() => live.filter(p => isMust(p, uid)), [live, uid])
@@ -485,7 +488,11 @@ export function useTripStore() {
   }, [notify])
 
   /* ----- the chain of beds ----- */
-  const stopId = useCallback((city: string) => { const base = slug(city) || 's' + Date.now().toString(36); return stopMap[base] && stopMap[base].city.toLowerCase() !== city.trim().toLowerCase() ? base + '-' + Date.now().toString(36).slice(-3) : base }, [stopMap])
+  /* Stop ids go into doc paths, so they are plain letters, digits and dashes. A name with none of those (東京) gets a random id. */
+  const stopId = useCallback((city: string) => {
+    const base = safeId(slug(city)).replace(/[.:]/g, '-') || 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
+    return stopMap[base] && stopMap[base].city.toLowerCase() !== city.trim().toLowerCase() ? base + '-' + Date.now().toString(36).slice(-3) : base
+  }, [stopMap])
   /* Apply a new chain. Plans follow their stop; anything whose day is gone becomes unscheduled. One Undo for everything. */
   const commitChain = useCallback((next: Stop[], label: string, wkind = 'route') => {
     if (!guard()) return
@@ -647,7 +654,8 @@ export function useTripStore() {
   const removeFlight = useCallback((f: Flight) => { void removeDoc('flights', f, 'the ' + f.from + ' to ' + f.to + ' flight') }, [removeDoc])
 
   /* ----- stays ----- */
-  const lodgingKey = useCallback((st: Stop) => 'lodging-' + (slug(st.city) || st.city), [])
+  /* Keyed by the stop's id, which is always safe in a path. For the cities already planned, the id is the old slug. */
+  const lodgingKey = useCallback((st: Stop) => 'lodging-' + (safeId(st.id) || 'stop'), [])
   const lodgingBooked = useCallback((st: Stop) => bookings[lodgingKey(st)]?.status === 'booked', [bookings, lodgingKey])
   const STAY_KEYS: (keyof Stay)[] = ['placeId', 'name', 'lat', 'lng', 'address', 'rating', 'ratings', 'url', 'mapsUrl', 'price', 'confirmation', 'bookedBy', 'checkin', 'checkout']
   const saveStay = useCallback((st: Stop, stay: Stay | null, booked: boolean) => {

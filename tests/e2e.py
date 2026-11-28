@@ -213,7 +213,11 @@ def walk(b, w):
     check('Save as an idea in Hakone' in pg.locator('.found .btn.pri').inner_text() and pg.locator('.found .btn', has_text='Make it a stop').count() == 1, '"Add Mt. Fuji" files as an idea near the closest stop, or can be a stop')
     pg.locator('.found .btn.pri').click(); pg.wait_for_timeout(400)
     fj = [v for kk, v in docs().items() if kk.startswith('places/') and v.get('name') == 'Mount Fuji']
-    check(len(fj) == 1 and fj[0]['city'] == 'Hakone' and fj[0].get('placeId') == 'poi_fuji' and 'lat' in fj[0] and fj[0].get('rating') == 4.6 and fj[0].get('mapsUrl'), 'idea saved with cached place details')
+    check(len(fj) == 1 and fj[0]['city'] == 'Hakone' and fj[0].get('placeId') == 'poi_fuji' and 'lat' in fj[0] and fj[0].get('mapsUrl') and 'rating' not in fj[0], 'idea saved with its place details, and no rating was paid for')
+    ff = [c['req']['fields'] for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'fetchFields']
+    check(ff and all(not ({'rating', 'userRatingCount', 'priceLevel'} & set(f)) for f in ff), 'adding a city or a sight never asks for rating, count or price level')
+    ac = [c['req'] for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'autocomplete']
+    check(all(c['hasToken'] for c in ac), 'autocomplete always carries a session token')
     # tap a city label on the map
     pg.locator('.hero .fk-poi[data-id="city_kyoto"]').evaluate('el => el.click()'); pg.wait_for_selector('.found')
     check('Add Kyoto to the trip' in pg.locator('.found').inner_text(), 'tapping a city on the map opens "Add Kyoto to the trip"')
@@ -272,7 +276,7 @@ def walk(b, w):
     row0 = pg.locator('.hlist:not(.short) .hrow').first.inner_text()
     check(re.search(r'\d\.\d', row0) and 'from the centre' in row0 and '$' in row0, 'each hotel shows rating, count, price level and distance: ' + row0.replace('\n', ' '))
     call = [c for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'searchByText'][-1]['req']
-    check(call['includedType'] == 'lodging' and 'Gion' in call['textQuery'] and 'Kyoto' in call['textQuery'] and 'locationBias' in call and set(call['fields']) == {'id', 'displayName', 'location', 'formattedAddress', 'rating', 'userRatingCount', 'priceLevel', 'primaryType', 'googleMapsURI'}, 'hotel search asks only for list fields: ' + call['textQuery'])
+    check(call['includedType'] == 'lodging' and 'Gion' in call['textQuery'] and 'Kyoto' in call['textQuery'] and 'locationBias' in call and call['maxResultCount'] <= 10 and set(call['fields']) == {'id', 'displayName', 'location', 'formattedAddress', 'rating', 'userRatingCount', 'priceLevel', 'primaryType', 'googleMapsURI'}, 'hotel search asks only for list fields: ' + call['textQuery'])
     check(docs()['stops/kyoto'].get('area') == 'Gion or Kawaramachi', 'the chosen neighbourhood is saved')
     tap(pg, '.hlist:not(.short) .hrow >> nth=1 >> .heart')
     tap(pg, '.hlist:not(.short) .hrow >> nth=0 >> .heart')
@@ -289,6 +293,8 @@ def walk(b, w):
     tap(pg, pg.locator('.hdetail .link', has_text='Photos')); pg.wait_for_selector('.hd-photos img')
     after = len([c for c in pg.evaluate('window.__GCALLS') if 'photos' in (c['req'].get('fields') or [])])
     check(before == 0 and after == 1 and pg.locator('.hd-photos img').count() == 3, 'photos are fetched only on tap, for one place')
+    cap = pg.locator('.hd-photos figcaption').all_inner_texts()
+    check(len(cap) == 3 and cap[0] == 'Photo: Aiko T' and pg.locator('.hd-photos figcaption a').first.get_attribute('href').startswith('https://maps.google.com/maps/contrib/'), 'each photo carries its author credit: ' + ' / '.join(cap))
     shot(pg, f'stay-results-{tag}')
     shot(pg, f'stay-map-{tag}', full=False)
     tap(pg, pg.locator('.hdetail .btn', has_text='We booked this'))
@@ -334,7 +340,7 @@ def walk(b, w):
     check(pg.locator('.finder h2').inner_text() == 'Breakfast' and 'From your hotel, ' + name in pg.locator('.finder-from').inner_text(), 'spot finder opens for Breakfast, anchored on the hotel')
     check(len(pins(pg, 'Your hotel')) == 1 and len(pins(pg)) >= 10, f'hotel marker and numbered results on the map ({len(pins(pg))} pins)')
     nb = [c for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'searchNearby'][-1]['req']
-    check(nb['locationRestriction']['radius'] == 800 and nb['includedPrimaryTypes'] == ['cafe', 'bakery', 'breakfast_restaurant', 'coffee_shop'] and abs(nb['locationRestriction']['center']['lat'] - st['lat']) < 1e-4, 'nearby search: 800 m around the hotel, breakfast types')
+    check(nb['maxResultCount'] <= 10 and nb['locationRestriction']['radius'] == 800 and nb['includedPrimaryTypes'] == ['cafe', 'bakery', 'breakfast_restaurant', 'coffee_shop'] and abs(nb['locationRestriction']['center']['lat'] - st['lat']) < 1e-4, 'nearby search: 800 m around the hotel, breakfast types')
     r0 = pg.locator('.finder .frow[data-spot]').first.inner_text()
     check(re.search(r'\d\.\d', r0) and 'min walk' in r0, 'rows show rating, count, price and walking time: ' + r0.replace('\n', ' '))
     shot(pg, f'finder-{tag}', full=False)
@@ -350,7 +356,7 @@ def walk(b, w):
     check(len(cnt) == 9, 'Popular and Top rated sorts available')
     tap(pg, pg.locator('.finder-sort .link', has_text='Look further'))
     pg.wait_for_timeout(400)
-    check(pg.locator('.finder .frow[data-spot]').count() == 14 and [c for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'searchNearby'][-1]['req']['locationRestriction']['radius'] == 2000, 'radius expands to 2 km')
+    check(pg.locator('.finder .frow[data-spot]').count() == 10 and [c for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'searchNearby'][-1]['req']['locationRestriction']['radius'] == 2000, 'radius expands to 2 km')
     tap(pg, pg.locator('.finder-sort .link', has_text='Closer'))
     pg.wait_for_timeout(300)
     calls_before = len(pg.evaluate('window.__GCALLS'))
@@ -397,6 +403,25 @@ def walk(b, w):
     nb2 = [c for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'searchNearby']
     check(len([c for c in nb2 if c['req']['includedPrimaryTypes'][0] == 'cafe' and c['req']['locationRestriction']['radius'] == 800]) == 1, 'the same nearby search is answered from the session cache')
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+    # sights: matched on any type, with temples and shrines; if Google refuses the newer types we ask again without
+    tap(pg, f'.dayc[data-day="{day}"] .node[data-slot="am"] .node-l'); pg.wait_for_selector('.finder .frow[data-spot]')
+    am = [c for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'searchNearby'][-1]['req']
+    check('includedPrimaryTypes' not in am and {'shinto_shrine', 'buddhist_temple', 'museum', 'park', 'tourist_attraction', 'historical_landmark'} <= set(am['includedTypes']) and am['maxResultCount'] <= 10, 'morning sights use includedTypes, shrines and temples included: ' + ', '.join(am['includedTypes']))
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+    pg.evaluate("window.__G_REJECT = ['buddhist_temple', 'shinto_shrine']")
+    tap(pg, f'.dayc[data-day="{day + 1}"] .dayc-h'); tap(pg, f'.dayc[data-day="{day + 1}"] .node[data-slot="am"] .node-l'); pg.wait_for_selector('.finder')
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
+    pg.evaluate("location.hash = '#days/osaka'"); pg.wait_for_selector('.days-page .dayc.open')
+    tap(pg, '.dayc.open .node[data-slot="pm"] .node-l'); pg.wait_for_selector('.finder .frow[data-spot]')
+    pmc = [c for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'searchNearby'][-2:]
+    check('shinto_shrine' in pmc[0]['req']['includedTypes'] and 'shinto_shrine' not in pmc[1]['req']['includedTypes'] and 'museum' in pmc[1]['req']['includedTypes'], 'refused newer types are dropped and the search is asked again')
+    pg.evaluate("window.__G_REJECT = null"); pg.keyboard.press('Escape')
+    pg.evaluate("location.hash = '#days/kyoto'"); pg.wait_for_selector('.days-page .dayc'); pg.wait_for_timeout(300)
+    if not pg.locator(f'.dayc[data-day="{day}"].open').count():
+        tap(pg, f'.dayc[data-day="{day}"] .dayc-h')
+    for dd in pg.locator('.dayc.open').evaluate_all('els => els.map(e => e.dataset.day)'):
+        if int(dd) != day:
+            tap(pg, f'.dayc[data-day="{dd}"] .dayc-h')
     # ideas bucket
     tap(pg, pg.locator('.days-acts .btn', has_text='Ideas'))
     pg.wait_for_selector('.sheet .pgroup')
@@ -523,7 +548,23 @@ def nokey(b, w):
     pg.fill('.psearch input', 'Takayama'); pg.wait_for_timeout(500)
     tap(pg, pg.locator('.ps-row', has_text='Add “Takayama”')); pg.wait_for_timeout(400)
     check(docs().get('stops/takayama', {}).get('city') == 'Takayama', 'any typed place can be added')
-    pg.evaluate("location.hash = '#stop/kyoto'"); pg.wait_for_selector('.stop-page')
+    pg.fill('.psearch input', '金沢'); pg.wait_for_timeout(500)
+    tap(pg, pg.locator('.ps-row', has_text='Add “金沢”')); pg.wait_for_timeout(400)
+    jid = next((k.split('/')[1] for k, v in docs().items() if k.startswith('stops/') and v.get('city') == '金沢'), '')
+    check(bool(re.fullmatch(r'[A-Za-z0-9_-]+', jid)), 'a place whose name has no Latin letters still gets a path-safe id: ' + jid)
+    pg.evaluate(f"location.hash = '#stop/{jid}'"); pg.wait_for_selector('.stop-page')
+    tap(pg, pg.locator('.link', has_text='Booked an Airbnb'))
+    pg.fill('.bookform input[placeholder="e.g. Gion townhouse"]', '金沢の宿'); pg.fill('.bookform input[placeholder="Code"]', 'KNZ1'); tap(pg, '.bookform .btn.pri'); pg.wait_for_timeout(500)
+    bk = docs().get('bookings/lodging-' + jid, {})
+    check(bk.get('status') == 'booked' and bk.get('code') == 'KNZ1' and 'didn’t save' not in toast(pg), 'its lodging booking is keyed by the stop id and saves: bookings/lodging-' + jid)
+    tap(pg, '.top-acts a[href="#book"]'); pg.wait_for_selector('.blist')
+    check(pg.locator(f'.brow[data-key="lodging-{jid}"] input[type=checkbox]').is_checked() and pg.locator('.brow[data-key="lodging-tokyo"]').count() == 1, 'and the Book sheet finds it; existing cities keep their old keys')
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+    pg.evaluate("document.querySelector('textarea[aria-label^=\"Notes for\"]').focus()")
+    pg.evaluate("(() => { const t = document.querySelector('textarea[aria-label^=\"Notes for\"]'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'x'.repeat(195000)); t.dispatchEvent(new Event('input', { bubbles: true })) })()")
+    pg.keyboard.press('Tab'); pg.wait_for_timeout(600)
+    check('too big to save' in toast(pg) and len(docs()['stops/' + jid].get('notes', '')) == 0, 'an oversized doc is refused with its own message: ' + toast(pg)[-60:])
+    pg.evaluate("location.hash = '#stop/kyoto'"); pg.wait_for_selector('.stop-h h2:has-text("Kyoto")')
     check('needs a Google Maps key' in pg.locator('#stay').inner_text(), 'stay page explains what the key adds')
     tap(pg, pg.locator('.link', has_text='Booked an Airbnb'))
     pg.fill('.bookform input[placeholder="e.g. Gion townhouse"]', 'Hotel Typed'); tap(pg, '.bookform .btn.pri'); pg.wait_for_timeout(400)
@@ -649,6 +690,11 @@ def together(b, w):
     a = open_page(b, w, me=SAM); a.wait_for_selector('.srow'); guide_open(a)
     check(a.locator('.g-step h2').inner_text() == 'Since you last looked' and 'Alex' in a.locator('.news').inner_text(), 'welcome back card: ' + a.locator('.news').inner_text().replace('\n', ' / '))
     shot(a, f'since-{tag}', full=False)
+    a.evaluate("(() => { window.__KEEP = []; const f = window.fetch; window.fetch = (u, o) => { window.__KEEP.push([String(u), !!(o && o.keepalive)]); return f(u, o) } })()")
+    before = docs()['seen/' + SAM]['at']
+    a.wait_for_timeout(30); a.evaluate("window.dispatchEvent(new Event('pagehide'))"); a.wait_for_timeout(500)
+    keep = a.evaluate('window.__KEEP')
+    check(any('put_doc' in u and k for u, k in keep) and docs()['seen/' + SAM]['at'] > before, 'the "seen" mark on leaving the page is sent with keepalive, so it survives the page closing')
     act(a, 'Got it')
     check(a.locator('.g-step h2').inner_text() != 'Since you last looked' and 'seen/' + SAM in docs(), 'Got it moves on and remembers')
     finish(a, f'since-{tag}')
@@ -724,7 +770,29 @@ def elsewhere(b, w):
     finish(pg, f'dark-{tag}')
 
 
-SCENARIOS = [walk, guide, nokey, trouble, together, today_view, elsewhere]
+def mapid(b, w):
+    tag = str(w)
+    print(f'\n== a Map ID: advanced markers, rebuilt when it changes, at {w}px ==')
+    reset(seed(extra={'config/maps': {'apiKey': 'k', 'mapId': 'style-one'}}))
+    pg = open_page(b, w, dark=True); pg.wait_for_selector('.hero .fk-pin')
+    o = pg.evaluate('(() => { const m = window.__GMAPS.at(-1); return [m.o.mapId, m.o.colorScheme, !!m.o.styles, window.__GMAPS.length] })()')
+    check(o[0] == 'style-one' and o[1] == 'DARK' and not o[2], f'with a Map ID the map uses it and a colour scheme, not our styles: {o}')
+    check(pg.locator('.hero .fk-adv').count() == 3 and pg.locator('.hero .fk-pin:not(.fk-adv)').count() == 0 and [p.split(':')[0] for p in pins(pg, 'Place ')] == ['Place 1', 'Place 2', 'Place 3'], 'pins are AdvancedMarkerElements')
+    check(pg.locator('.hero .fk-adv .tp-pin span').all_inner_texts() == ['1', '2', '3'], 'numbered labels on advanced markers')
+    pg.locator('.hero .fk-adv').first.click(); pg.wait_for_selector('.stop-page')
+    check('#stop/' in pg.url, 'advanced markers are clickable')
+    shot(pg, f'mapid-{tag}', full=False)
+    pg.evaluate("location.hash = '#trip'"); pg.wait_for_selector('.srow')
+    rpc('put_doc', 'config/maps', {'mapId': 'style-two'}); pg.wait_for_timeout(700)
+    o = pg.evaluate('(() => { const m = window.__GMAPS.at(-1); return [m.o.mapId, window.__GMAPS.length] })()')
+    check(o[0] == 'style-two' and o[1] >= 2 and pg.locator('.hero .fk-adv').count() == 3, f'changing the Map ID rebuilds the map: {o}')
+    rpc('put_doc', 'config/maps', {'mapId': {'__delete__': True}}); pg.wait_for_timeout(700)
+    o = pg.evaluate('(() => { const m = window.__GMAPS.at(-1); return [m.o.mapId || null, !!m.o.styles] })()')
+    check(o == [None, True] and pg.locator('.hero .fk-adv').count() == 0 and len(pins(pg, 'Place ')) == 3, 'no Map ID: classic markers and the built-in style again')
+    finish(pg, f'mapid-{tag}')
+
+
+SCENARIOS = [walk, guide, nokey, trouble, together, today_view, elsewhere, mapid]
 
 if __name__ == '__main__':
     start_server()

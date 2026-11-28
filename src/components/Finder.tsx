@@ -5,7 +5,8 @@ import { BedDouble, Check, ExternalLink, Images, MapPin, Plus, Search, X } from 
 import { useStore } from '../store'
 import { useFocusPin } from './LiveMap'
 import type { Pin } from './LiveMap'
-import { MiniVote, Rating, VoteDots } from './ui'
+import { MiniVote, Photos, Rating, VoteDots } from './ui'
+import type { Photo } from '../lib/gmaps'
 import { SLOTS, slotFind, slotLabel, weighted } from '../lib/expert'
 import type { FindChip } from '../lib/expert'
 import { stayOf } from '../lib/plan'
@@ -25,7 +26,7 @@ function SpotDetail({ spot, city, slot, onAdd, onPick, weekday, onMore }: { spot
   const s = useStore()
   const g = s.maps.status === 'ready' ? s.maps.g : null
   const [more, setMore] = useState<Spot | null>(null)
-  const [photos, setPhotos] = useState<string[] | null>(null)
+  const [photos, setPhotos] = useState<Photo[] | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => { let on = true; if (g && spot.placeId) placeDetails(g, spot.placeId).then(d => { if (on) { setMore(d); onMore(d) } }).catch(() => {}); return () => { on = false } }, [g, spot.placeId])
   const full = { ...spot, ...(more || {}) }
@@ -39,7 +40,7 @@ function SpotDetail({ spot, city, slot, onAdd, onPick, weekday, onMore }: { spot
       <a href={mapsLink(full, city)} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden />Open in Google Maps</a>
       {g && spot.placeId && !photos && <button type="button" className="link" disabled={busy} onClick={showPhotos}><Images size={14} aria-hidden />{busy ? 'Loading…' : 'Photos'}</button>}
     </p>
-    {photos && (photos.length ? <div className="hd-photos">{photos.map((u, i) => <img key={i} src={u} alt={'Photo ' + (i + 1) + ' of ' + spot.name} loading="lazy" />)}</div> : <p className="muted small">No photos for this one.</p>)}
+    {photos && <Photos list={photos} name={spot.name} />}
     <div className="g-actions">
       <button type="button" className="btn pri" disabled={!s.canEdit} onClick={() => onPick(full)}><Check size={15} aria-hidden />Pick it</button>
       <button type="button" className="btn" disabled={!s.canEdit} onClick={() => onAdd(full)}><Plus size={15} aria-hidden />Add to {label}</button>
@@ -79,9 +80,9 @@ export default function Finder({ stop, day, slot, onPins }: { stop: Stop; day: n
     if (!g || !anchor) { setList(null); return }
     let on = true
     setBusy(true); setFailed(false)
-    const run = asked ? textSearch(g, { query: asked, center: anchor.pt, radius: Math.max(radius, 1500), max: 15 })
-      : chip?.text ? textSearch(g, { query: chip.text + ' in ' + stop.city, center: anchor.pt, radius, max: 15 })
-      : nearby(g, { center: anchor.pt, radius, types: chip?.types || find.types, max: 20 })
+    const run = asked ? textSearch(g, { query: asked, center: anchor.pt, radius: Math.max(radius, 1500) })
+      : chip?.text ? textSearch(g, { query: chip.text + ' in ' + stop.city, center: anchor.pt, radius })
+      : nearby(g, { center: anchor.pt, radius, types: chip?.types || find.types, anyType: !chip?.types && find.anyType })
     run.then(r => { if (on) setList(r) }).catch(() => { if (on) { setList([]); setFailed(true) } }).finally(() => { if (on) setBusy(false) })
     return () => { on = false }
   }, [g, aKey, radius, chip, asked, find, stop.city]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -99,7 +100,7 @@ export default function Finder({ stop, day, slot, onPins }: { stop: Stop; day: n
     const pins: Pin[] = []
     if (stay && hasPt(stay)) pins.push({ id: 'hotel', kind: 'hotel', lat: stay.lat, lng: stay.lng, title: 'Your hotel: ' + stay.name })
     if (anchor && !anchor.hotel) pins.push({ id: 'anchor', kind: anchor.name.startsWith('the centre') ? 'stop' : 'spot', lat: anchor.pt.lat, lng: anchor.pt.lng, title: anchor.name, label: anchor.name.startsWith('the centre') ? '•' : undefined })
-    sorted.slice(0, 20).forEach((x, i) => { if (hasPt(x)) pins.push({ id: 'r:' + x.placeId, kind: 'result', lat: x.lat, lng: x.lng, label: String(i + 1), title: x.name, active: sel === x.placeId, onClick: () => setSel(x.placeId || null) }) })
+    sorted.forEach((x, i) => { if (hasPt(x)) pins.push({ id: 'r:' + x.placeId, kind: 'result', lat: x.lat, lng: x.lng, label: String(i + 1), title: x.name, active: sel === x.placeId, onClick: () => setSel(x.placeId || null) }) })
     ideas.forEach(p => { if (hasPt(p)) pins.push({ id: 'i:' + p.id, kind: 'idea', lat: p.lat, lng: p.lng, title: p.name + ', from your ideas' }) })
     onPins({ key: 'find:' + day + slot + aKey + radius + (chip?.label || '') + asked + (list ? list.length : 'x'), pins, center: anchor?.pt })
   }, [sig, aKey, stay?.placeId, ideas.length, radius]) // eslint-disable-line react-hooks/exhaustive-deps

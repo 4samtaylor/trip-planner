@@ -46,7 +46,10 @@ function makeClient(): Client {
   const fake = window.__TP_FAKE_BACKEND__
   if (fake && typeof (fake as Client).rpc === 'function') return fake as Client
   const url = (fake as { url?: string } | undefined)?.url || SUPABASE_URL
-  return createClient(url, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, realtime: { params: { eventsPerSecond: 10 } } }) as unknown as Client
+  /* Small requests are marked keepalive, so the last one ("seen up to here") still goes out as the page closes.
+     Browsers cap keepalive bodies at 64 KB in total, so bigger writes go the normal way. */
+  const keepFetch: typeof fetch = (input, init) => globalThis.fetch(input, typeof init?.body === 'string' && init.body.length < 8000 ? { ...init, keepalive: true } : init)
+  return createClient(url, SUPABASE_KEY, { global: { fetch: keepFetch }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, realtime: { params: { eventsPerSecond: 10 } } }) as unknown as Client
 }
 
 export type CloudState = 'nokey' | 'loading' | 'ready' | 'denied' | 'unreachable'

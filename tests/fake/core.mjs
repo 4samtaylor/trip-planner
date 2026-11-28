@@ -5,7 +5,8 @@
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
 const isDel = v => isObj(v) && v.__delete__ === true && Object.keys(v).length === 1
-const PATH = /^[A-Za-z0-9_.:-]+\/[A-Za-z0-9_.:-]+$/
+const PATH = /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:-]+$/
+const realNow = Date.now.bind(Date)   // the database's own clock, whatever a test does to the client's
 
 /* Recursive merge. {"__delete__": true} removes that key at any depth. */
 export function deepMerge(target, patch) {
@@ -36,7 +37,7 @@ export class FakeDb {
   constructor() { this.trips = new Map(); this.listeners = new Set(); this.clock = Date.parse('2026-11-28T08:00:00Z') * 1000; this.log = []; this.failWith = null }
   /* Microsecond timestamps that always move forward, like now() in Postgres. */
   stamp() {
-    this.clock = Math.max(this.clock + 1, Date.now() * 1000)
+    this.clock = Math.max(this.clock + 1, realNow() * 1000)
     const ms = Math.floor(this.clock / 1000), us = String(this.clock % 1000).padStart(3, '0')
     return new Date(ms).toISOString().replace('Z', us + '+00:00')
   }
@@ -61,12 +62,13 @@ export class FakeDb {
     const t = this.rows(args.p_key)
     if (fn === 'get_docs') {
       const since = args.p_since || null
-      return [...t.values()].filter(r => !since || r.updated_at > normalise(since)).map(clone)
+      return [...t.values()].filter(r => !since || Date.parse(r.updated_at) > Date.parse(since) || (Date.parse(r.updated_at) === Date.parse(since) && r.updated_at > String(since))).map(clone)
     }
     if (!PATH.test(args.p_path || '')) throw new Error('invalid_path')
     if (fn === 'put_doc') {
       const mode = args.p_mode || 'set', cur = t.get(args.p_path)
       if (!isObj(args.p_data)) throw new Error('invalid_data')
+      if (JSON.stringify(args.p_data).length > 200000) throw new Error('invalid_data: too large')
       if (!['set', 'update', 'merge'].includes(mode)) throw new Error('invalid_mode')
       if (mode === 'update' && !cur) throw new Error('not_found')
       const data = mode === 'set' ? stripDeletes(clone(args.p_data)) : deepMerge(cur ? cur.data : {}, clone(args.p_data))
@@ -85,8 +87,6 @@ export class FakeDb {
     throw new Error('unknown_function')
   }
 }
-/* Timestamps come back from clients in a few shapes. Compare them as instants where we can. */
-function normalise(s) { return String(s) }
 
 /* A tiny object shaped like the parts of supabase-js the app uses: rpc() and channel(). For unit tests. */
 export function fakeClient(db, { delay = 0 } = {}) {
@@ -97,8 +97,9 @@ export function fakeClient(db, { delay = 0 } = {}) {
     online: true,
     async rpc(fn, args) {
       await wait()
-      if (!client.online) return { data: null, error: { message: 'TypeError: Failed to fetch' } }
-      try { return { data: db.rpc(fn, args), error: null } } catch (e) { return { data: null, error: { message: e.message, code: 'P0001' } } }
+      if (!client.online) return { data: null, error: { message: 'TypeError: Failed to fetch' }, status: 0 }
+      if (client.respond) { const r = client.respond(fn, args); if (r) return r }
+      try { return { data: db.rpc(fn, args), error: null, status: 200 } } catch (e) { return { data: null, error: { message: e.message, code: 'P0001' }, status: 400 } }
     },
     channel(name, opts) {
       const handlers = []

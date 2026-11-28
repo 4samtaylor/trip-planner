@@ -90,9 +90,10 @@ function GoogleMap({ g, scene, mapId, focus }: { g: typeof google; scene: Scene 
   useEffect(() => {
     if (!el.current || map.current) return
     const coarse = (() => { try { return matchMedia('(pointer: coarse)').matches } catch { return false } })()
+    /* With a Map ID the look comes from Google Cloud, so we only say light or dark. Without one, our own style applies. */
     const m = new g.maps.Map(el.current, {
       center: { lat: 35.2, lng: 137.2 }, zoom: 5, disableDefaultUI: true, zoomControl: !coarse, gestureHandling: 'greedy', clickableIcons: true,
-      ...(mapId ? { mapId } : { styles: dark ? MAP_STYLE_DARK : MAP_STYLE }), backgroundColor: dark ? '#0f1730' : '#edf1f8', maxZoom: 19, minZoom: 2,
+      ...(mapId ? { mapId, colorScheme: dark ? 'DARK' : 'LIGHT' } as google.maps.MapOptions : { styles: dark ? MAP_STYLE_DARK : MAP_STYLE }), backgroundColor: dark ? '#0f1730' : '#edf1f8', maxZoom: 19, minZoom: 2,
     })
     map.current = m
     m.addListener('click', (e: any) => {
@@ -118,8 +119,24 @@ function GoogleMap({ g, scene, mapId, focus }: { g: typeof google; scene: Scene 
       drawn.current.push(new g.maps.Polyline({ map: m, path: a, geodesic: true, strokeOpacity: 0, clickable: false, zIndex: 1,
         icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.7, strokeColor: dark ? '#aab8ff' : INK, scale: 2.5 }, offset: '0', repeat: '12px' }] }))
     }
+    const Adv = mapId ? (g.maps as any).marker?.AdvancedMarkerElement : null
     for (const p of scene.pins) {
       const light = p.kind === 'result' && !p.active || p.kind === 'idea' || p.kind === 'airport'
+      if (Adv) {
+        /* Advanced markers need a Map ID. They sit on their bottom edge, so round pins are nudged down to centre on the spot. */
+        const ic = icon(g, p), w = ic.scaledSize!.width, h = ic.scaledSize!.height, ay = ic.anchor!.y
+        const box = document.createElement('div')
+        box.className = 'tp-pin'; box.dataset.kind = p.kind
+        box.style.cssText = `width:${w}px;height:${h}px;transform:translateY(${h - ay}px)`
+        const img = document.createElement('img')
+        img.src = ic.url; img.width = w; img.height = h; img.alt = ''
+        box.appendChild(img)
+        if (p.label) { const t = document.createElement('span'); t.textContent = p.label; t.style.cssText = `left:${ic.labelOrigin!.x}px;top:${ic.labelOrigin!.y}px;color:${light ? INK : '#fff'};font-size:${p.kind === 'stop' ? 14 : 12}px`; box.appendChild(t) }
+        const mk = new Adv({ map: m, position: { lat: p.lat, lng: p.lng }, title: p.title, content: box, zIndex: Z[p.kind] + (p.active ? 10 : 0), gmpClickable: !!p.onClick })
+        if (p.onClick) mk.addListener('click', () => p.onClick?.())
+        drawn.current.push({ setMap: () => { mk.map = null } })
+        continue
+      }
       const mk = new g.maps.Marker({ map: m, position: { lat: p.lat, lng: p.lng }, title: p.title, icon: icon(g, p), zIndex: Z[p.kind] + (p.active ? 10 : 0),
         ...(p.label ? { label: { text: p.label, color: light ? INK : '#ffffff', fontSize: p.kind === 'stop' ? '14px' : '12px', fontWeight: '700', fontFamily: '"Noto Sans", system-ui, sans-serif' } } : {}) })
       if (p.onClick) mk.addListener('click', () => p.onClick?.())
@@ -136,7 +153,7 @@ function GoogleMap({ g, scene, mapId, focus }: { g: typeof google; scene: Scene 
       } else if (pts.length === 1) { m.setCenter(pts[0]); m.setZoom(scene.zoom || 12) }
       else if (scene.center) { m.setCenter(scene.center); m.setZoom(scene.zoom || 11) }
     }
-  }, [s, g, dark]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s, g, dark, mapId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const p = focus && sceneRef.current?.pins.find(x => x.id === focus.id)
@@ -167,7 +184,7 @@ export default function LiveMap() {
   const { scene, focus, setOver } = useContext(SceneCtx)
   const on = s.maps.status === 'ready' && !!s.maps.g
   return <div className={'hero' + (on ? ' live' : ' off') + (scene?.picking ? ' picking' : '')} data-map={on ? 'live' : s.maps.status}>
-    {on ? <GoogleMap g={s.maps.g!} scene={scene} mapId={s.mapId} focus={focus} />
+    {on ? <GoogleMap key={'map:' + s.mapId} g={s.maps.g!} scene={scene} mapId={s.mapId} focus={focus} />
       : <div className="map-off">
         {s.maps.status === 'loading' ? <p className="map-wait">Loading the map…</p> : scene?.fallback || <div className="map-list">
           {(scene?.pins || []).filter(p => p.kind === 'stop' || p.kind === 'hotel' || p.kind === 'spot').slice(0, 8).map(p => <span key={p.id}>{p.label ? <b>{p.label}</b> : null}{p.title}</span>)}

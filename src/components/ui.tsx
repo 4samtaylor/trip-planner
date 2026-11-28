@@ -3,6 +3,7 @@ import { Check, ExternalLink, MapPin, Star } from 'lucide-react'
 import { useStore } from '../store'
 import { safeUrl } from '../lib/rules'
 import { countText, mapsLink, priceText } from '../lib/gmaps'
+import type { Photo } from '../lib/gmaps'
 import { isMust, voteOf } from '../lib/logic'
 import type { Place, Vote } from '../lib/types'
 
@@ -83,4 +84,13 @@ export function MiniVote({ votes, onVote, label }: { votes?: Record<string, Vote
   return <div className="seg" role="group" aria-label={'Your vote on ' + label}>
     {(['yes', 'maybe', 'pass'] as Vote[]).map(v => <button key={v} type="button" className={v + (mine === v ? ' on' : '')} aria-pressed={mine === v} disabled={!canEdit} onClick={() => onVote(v)}>{VW[v]}</button>)}
   </div>
+}
+
+/* Photos of one place, each with the credit Google asks for. */
+export function Photos({ list, name }: { list: Photo[]; name: string }) {
+  if (!list.length) return <p className="muted small">No photos for this one.</p>
+  return <div className="hd-photos">{list.map((ph, i) => <figure key={i}>
+    <img src={ph.url} alt={'Photo ' + (i + 1) + ' of ' + name} loading="lazy" />
+    {ph.by.length > 0 && <figcaption>Photo: {ph.by.map((a, k) => <span key={k}>{k > 0 ? ', ' : ''}{a.uri ? <a href={a.uri} target="_blank" rel="noopener noreferrer">{a.name}</a> : a.name}</span>)}</figcaption>}
+  </figure>)}</div>
 }

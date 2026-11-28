@@ -276,7 +276,13 @@ button.hrow-t:hover b,button.frow-t:hover b{text-decoration:underline;text-under
 .hd-links{display:flex;gap:6px 16px;flex-wrap:wrap;font-size:13.500px;align-items:center}
 .hd-links a,.hd-links .link{display:inline-flex;align-items:center;gap:5px;font-size:13.500px}
 .hd-photos{display:flex;gap:8px;overflow-x:auto;scrollbar-width:thin;padding-bottom:4px}
-.hd-photos img{height:132px;width:auto;border-radius:10px;flex:none;background:var(--soft);min-width:120px;object-fit:cover}
+.hd-photos figure{margin:0;flex:none;display:grid;gap:3px}
+.hd-photos img{height:132px;width:auto;border-radius:10px;background:var(--soft);min-width:120px;object-fit:cover}
+.hd-photos figcaption{font-size:11px;color:var(--faint);max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hd-photos figcaption a{color:inherit}
+.tp-pin{position:relative;display:block;cursor:pointer}
+.tp-pin img{display:block}
+.tp-pin span{position:absolute;transform:translate(-50%,-50%);font:700 12px/1 "Noto Sans",system-ui,sans-serif;pointer-events:none}
 .hd-prices{display:grid;gap:6px}
 .hd-prices .chip{text-decoration:none;color:var(--ink)}
 .hd-prices .chip svg{color:var(--muted)}

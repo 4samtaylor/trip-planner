@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FakeDb, fakeClient, deepMerge } from '../fake/core.mjs'
-import { createBackend, mergeDeep, wireNulls, stripCleared, errorCode, channelName } from '../../src/lib/backend.ts'
+import { createBackend, mergeDeep, wireNulls, stripCleared, errorCode, channelName, safeId, PATH_OK, SINCE_SLACK } from '../../src/lib/backend.ts'
 
 const KEY = 'test-key-0123456789-abcdef'
 const tick = (ms = 15) => new Promise(r => setTimeout(r, ms))
@@ -228,4 +228,99 @@ test('error messages map to the codes the app understands', () => {
   assert.equal(errorCode({ message: 'TypeError: Failed to fetch' }), 'unavailable')
   assert.equal(errorCode({ message: 'invalid_path' }), 'invalid_argument')
   assert.equal(errorCode({ message: 'something odd', code: 'XX000', status: 400 }), 'unknown')
+})
+
+/* ---- fixes from the review against the real SQL ---- */
+
+test('a delete broadcast with the same version as our copy is accepted (defensive)', async () => {
+  const { fake, mk } = setup({ 'checklist/c1': { text: 'Passport' } })
+  const b = mk('u1')
+  const seen = watchCol(b, 'checklist')
+  await b.ready; await tick()
+  fake.emit(KEY, { path: 'checklist/c1', data: null, version: 1, updated_at: '2020-01-01T00:00:00.000000+00:00', deleted: true }); await tick()
+  assert.deepEqual(seen.at(-1), {}, 'version equal to ours, older timestamp: still a delete')
+  b.close()
+})
+
+test('the client clock never decides anything: undo of a removal shows again, and polling still sees later changes', async () => {
+  const { fake, mk } = setup({ 'stops/kanazawa': { city: 'Kanazawa', nights: 2 }, 'places/p1': { name: 'A' } })
+  const a = mk('sam'), b = mk('alex')
+  const seenA = watchCol(a, 'stops'), placesA = watchCol(a, 'places')
+  await a.ready; await b.ready; await tick()
+  /* This device's clock is an hour fast. */
+  const Real = Date
+  globalThis.Date = class extends Real { constructor(...x) { if (x.length) super(...x); else super(Real.now() + 3600e3) } static now() { return Real.now() + 3600e3 } }
+  try {
+    await a.db.doc('stops/kanazawa').delete(); await tick()
+    assert.deepEqual(seenA.at(-1), {})
+    /* Undo: the same doc comes back through put_doc. It must not be hidden by what we remembered about the delete. */
+    await a.db.doc('stops/kanazawa').merge({ city: 'Kanazawa', nights: 2 }); await tick()
+    assert.deepEqual(seenA.at(-1), { kanazawa: { city: 'Kanazawa', nights: 2 } }, 'restored doc is visible to the person who undid')
+    /* And when it is the other person who restores it, the broadcast is taken too. */
+    await a.db.doc('stops/kanazawa').delete(); await tick()
+    await b.db.doc('stops/kanazawa').set({ city: 'Kanazawa', nights: 3 }); await tick(30)
+    assert.deepEqual(seenA.at(-1), { kanazawa: { city: 'Kanazawa', nights: 3 } })
+    /* `since` was not pushed an hour ahead: a change we missed is still found by the next poll. */
+    a.client.online = false
+    fake.rpc('put_doc', { p_key: KEY, p_path: 'places/p1', p_data: { note: 'missed' }, p_mode: 'update', p_by: 'x' }); await tick()
+    a.client.online = true
+    await a.refresh(); await tick()
+    assert.deepEqual(placesA.at(-1).p1, { name: 'A', note: 'missed' })
+  } finally { globalThis.Date = Real }
+  a.close(); b.close()
+})
+
+test('incremental polls look back a few seconds, and what we already have is ignored', async () => {
+  const { fake, mk } = setup({ 'places/p1': { name: 'A' } })
+  const b = mk('u1')
+  const seen = watchCol(b, 'places')
+  await b.ready; await tick()
+  await b.db.doc('places/p1').update({ note: 'mine' }); await tick()
+  const emits = seen.length
+  let asked = null
+  const real = fake.rpc.bind(fake)
+  fake.rpc = (fn, args) => { if (fn === 'get_docs') asked = args.p_since; return real(fn, args) }
+  await b.refresh(); await tick()
+  const newest = Math.max(...[...fake.rows(KEY).values()].map(r => Date.parse(r.updated_at)))
+  assert.ok(asked, 'a since value was sent')
+  assert.equal(Date.parse(asked), newest - SINCE_SLACK, 'p_since is the newest row we know, minus the slack')
+  assert.ok(real('get_docs', { p_key: KEY, p_since: asked }).length >= 1, 'so the server sends the recent rows again')
+  assert.equal(seen.length, emits, 'and duplicates change nothing on screen')
+  b.close()
+})
+
+test('server trouble is "unavailable", not "did not save": 5xx, status 0 and HTML error pages', async () => {
+  assert.equal(errorCode({ message: 'whatever' }, 503), 'unavailable')
+  assert.equal(errorCode({ message: '' }, 0), 'unavailable')
+  assert.equal(errorCode({ message: '<!DOCTYPE html><html><body>502 Bad Gateway</body></html>' }, 502), 'unavailable')
+  assert.equal(errorCode({ message: '<html><head><title>Service Unavailable</title>' }), 'unavailable')
+  assert.equal(errorCode({ message: 'not_found', code: 'P0001' }, 400), 'not_found')
+  assert.equal(errorCode({ message: 'not_granted', code: 'P0001' }, 400), 'not_granted')
+  assert.equal(errorCode({ message: 'something odd', code: 'XX000' }, 400), 'unknown')
+  const { mk } = setup({ 'trip/main': { name: 'T' } })
+  const b = mk('u1')
+  await b.ready; await tick()
+  b.client.respond = fn => (fn === 'put_doc' ? { data: null, error: { message: 'upstream connect error' }, status: 503 } : null)
+  await assert.rejects(b.db.doc('trip/main').update({ name: 'x' }), e => e.code === 'unavailable')
+  assert.equal(b.status(), 'offline', 'the offline badge shows')
+  b.client.respond = null
+  await b.retry()
+  assert.equal(b.status(), 'ready')
+  b.close()
+})
+
+test('bad paths and oversized docs are stopped before they are sent, as invalid_argument', async () => {
+  const { fake, mk } = setup({})
+  const b = mk('u1')
+  await b.ready; await tick()
+  fake.log.length = 0
+  for (const bad of ['bookings/lodging-東京', 'stops/a b', 'stops/x/y', 'my.col/id', 'stops/'])
+    await assert.rejects(b.db.doc(bad).set({ a: 1 }), e => e.code === 'invalid_argument', bad)
+  await assert.rejects(b.db.doc('days/d1').set({ notes: 'x'.repeat(200000) }), e => e.code === 'invalid_argument' && /too_big/.test(e.message))
+  assert.equal(fake.log.filter(l => l.fn === 'put_doc').length, 0, 'nothing reached the database')
+  await b.db.doc('days/d1').set({ notes: 'x'.repeat(150000) })
+  assert.equal(fake.docs(KEY)['days/d1'].notes.length, 150000)
+  assert.equal(errorCode({ message: 'invalid_data: too large' }, 400), 'invalid_argument')
+  assert.equal(safeId('東京'), ''); assert.equal(safeId('São Paulo!'), 'Sao-Paulo'); assert.ok(PATH_OK.test('bookings/lodging-' + safeId('s1a2b3')))
+  b.close()
 })

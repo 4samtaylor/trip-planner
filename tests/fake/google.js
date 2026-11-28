@@ -69,7 +69,7 @@
           this.regularOpeningHours = { weekdayDescriptions: days.map(x => `${x}: ${open}:00 AM to ${close > 24 ? close - 24 + ':00 AM' : close - 12 + ':00 PM'}`),
             periods: [0, 1, 2, 3, 4, 5, 6].map(day => ({ open: { day, hour: open, minute: 0 }, close: { day: close > 24 ? (day + 1) % 7 : day, hour: close % 24, minute: 0 } })) }
         },
-        photos: () => { this.photos = [0, 1, 2].map(i => photo(d.name, i)) } }
+        photos: () => { this.photos = [0, 1, 2].map(i => ({ ...photo(d.name, i), authorAttributions: [{ displayName: ['Aiko T', 'Ben R', 'Chie M'][i], uri: 'https://maps.google.com/maps/contrib/' + (100 + i) }] })) } }
       for (const f of fields) (set[f] || (() => { }))()
       return { place: this }
     }
@@ -81,7 +81,7 @@
       if (/zzz|nothing here/.test(q)) return { places: [] }
       const kind = req.includedType ? kindFor([req.includedType]) : /hotel|ryokan|inn|hostel/.test(q) ? 'lodging' : /ramen|sushi|izakaya|yakitori|tempura|restaurant|food|seafood|italian|pizza|vegetarian/.test(q) ? 'restaurant' : /coffee|cafe|bakery|breakfast/.test(q) ? 'cafe' : /bar|sake|wine|cocktail|music/.test(q) ? 'bar' : 'sight'
       const tag = kind === 'lodging' ? (q.match(/hotels? in ([a-z ]+?),/)?.[1] || '').replace(/\b\w/g, m => m.toUpperCase()).replace(/ Or .*/, '') : ''
-      let list = gen(kind, c, radius, Math.min(req.maxResultCount || 10, kind === 'lodging' ? 8 : 10), tag === nearestCity(c.lat, c.lng).name ? '' : tag)
+      let list = gen(kind, c, radius, Math.min(req.maxResultCount || 20, kind === 'lodging' ? 8 : 20), tag === nearestCity(c.lat, c.lng).name ? '' : tag)
       const word = q.match(/ramen|sushi|izakaya|yakitori|tempura/)?.[0]
       if (word) list = list.map((d, i) => reg({ ...d, id: d.id + '_' + word, name: (word === 'ramen' ? ['Ichiran Ramen', 'Afuri Ramen', 'Menya Musashi', 'Ramen Nagi', 'Tsuta Ramen'] : [word[0].toUpperCase() + word.slice(1) + ' ' + ['Hana', 'Kiku', 'Matsu', 'Take', 'Ume'][i % 5]])[i % (word === 'ramen' ? 5 : 1)] + (i >= 5 ? ' ' + (i - 3) : '') }))
       return { places: await Place._list(list, req.fields) }
@@ -89,8 +89,10 @@
     static async searchNearby(req) {
       log('searchNearby', req)
       const c = req.locationRestriction.center, radius = req.locationRestriction.radius
-      const kind = kindFor(req.includedPrimaryTypes || req.includedTypes)
-      return { places: await Place._list(gen(kind, c, radius, radius > 1000 ? 14 : 9, radius > 1000 ? 'wide' : ''), req.fields) }
+      const types = req.includedPrimaryTypes || req.includedTypes || []
+      if (window.__G_REJECT && types.some(t => window.__G_REJECT.includes(t))) throw new Error('INVALID_ARGUMENT: unsupported type')
+      const kind = kindFor(types)
+      return { places: await Place._list(gen(kind, c, radius, Math.min(req.maxResultCount || 20, radius > 1000 ? 14 : 9), radius > 1000 ? 'wide' : ''), req.fields) }
     }
   }
   class AutocompleteSessionToken { }
@@ -177,6 +179,16 @@
           el.setAttribute('class', dashed ? 'fk-air' : 'fk-route')
           svg.appendChild(el)
         } else {
+          if (it instanceof AdvancedMarkerElement) {
+            const { x, y } = this.project(lit(it.o.position)), c = it.o.content
+            const e = document.createElement('button')
+            e.type = 'button'; e.className = 'fk-pin fk-adv'; e.title = it.o.title || ''; e.dataset.title = it.o.title || ''; e.dataset.label = c.querySelector('span')?.textContent || ''; e.tabIndex = -1
+            Object.assign(e.style, { position: 'absolute', left: x + 'px', top: y + 'px', transform: 'translate(-50%,-100%)', border: '0', padding: '0', background: 'none', zIndex: String(it.o.zIndex || 1) })
+            e.appendChild(c)
+            e.addEventListener('click', ev => { ev.stopPropagation(); (it.ls.click || []).forEach(fn => fn({})) })
+            pins.appendChild(e)
+            continue
+          }
           const { x, y } = this.project(lit(it.o.position)), ic = it.o.icon || {}
           const sw = ic.scaledSize?.width || 24, sh = ic.scaledSize?.height || 24, ax = ic.anchor?.x ?? sw / 2, ay = ic.anchor?.y ?? sh / 2
           const e = document.createElement('button')
@@ -196,6 +208,7 @@
   }
   class Marker extends Overlay { }
   class Polyline extends Overlay { }
+  class AdvancedMarkerElement extends Overlay { set map(m) { this.setMap(m) } get map() { return this._m } setMap(m) { if (this._m) { this._m.items.delete(this); this._m.draw() } this._m = m; if (m) { m.items.add(this); m.draw() } } }
   class LatLngBounds {
     constructor() { this.n = -90; this.s = 90; this.e = -180; this.w = 180 }
     extend(p) { p = lit(p); this.n = Math.max(this.n, p.lat); this.s = Math.min(this.s, p.lat); this.e = Math.max(this.e, p.lng); this.w = Math.min(this.w, p.lng); return this }
@@ -204,5 +217,5 @@
   class Size { constructor(w, h) { this.width = w; this.height = h } }
   class Point { constructor(x, y) { this.x = x; this.y = y } }
 
-  window.__TP_FAKE_GOOGLE__ = { maps: { Map: GMap, Marker, Polyline, LatLngBounds, Size, Point, places: { Place, AutocompleteSuggestion, AutocompleteSessionToken } } }
+  window.__TP_FAKE_GOOGLE__ = { maps: { Map: GMap, Marker, Polyline, LatLngBounds, Size, Point, marker: { AdvancedMarkerElement }, places: { Place, AutocompleteSuggestion, AutocompleteSessionToken } } }
 })()

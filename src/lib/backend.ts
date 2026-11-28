@@ -3,9 +3,9 @@
    functions and one realtime channel. Changes show at once and settle when the database answers.
    It takes the client as an argument, so tests can hand it a fake. */
 
-export type Row = { path: string; data: Record<string, any> | null; version: number; updated_at: string; updated_by?: string | null; deleted?: boolean }
+export type Row = { path: string; data: Record<string, any> | null; version: number; updated_at: string; updated_by?: string | null; deleted?: boolean; local?: boolean }
 export type Client = {
-  rpc: (fn: string, args: Record<string, any>) => PromiseLike<{ data: any; error: any }>
+  rpc: (fn: string, args: Record<string, any>) => PromiseLike<{ data: any; error: any; status?: number }>
   channel: (name: string, opts?: any) => any
   removeChannel?: (ch: any) => any
 }
@@ -59,18 +59,26 @@ export async function sha256hex(text: string): Promise<string> {
 }
 export const channelName = async (key: string) => 'trip-' + (await sha256hex(key)).slice(0, 32)
 
-export function errorCode(e: any): ErrCode {
+/* `status` is the HTTP status supabase-js reports beside the error (PostgREST errors carry none themselves).
+   A status of 0, a 5xx, or an HTML error page from a proxy all mean "couldn't reach it", not "it refused". */
+export function errorCode(e: any, status?: number | null): ErrCode {
   if (e instanceof BackendError) return e.code
   const msg = String(e?.message || e?.error_description || e || '').toLowerCase()
   if (msg.includes('not_granted')) return 'not_granted'
   if (msg.includes('not_found')) return 'not_found'
-  if (msg.includes('invalid_')) return 'invalid_argument'
+  if (msg.includes('invalid_') || msg.includes('too_big')) return 'invalid_argument'
   if (/fetch|network|timeout|timed out|load failed|aborted|offline|econn|socket/.test(msg) || e?.name === 'TypeError') return 'unavailable'
-  const status = Number(e?.status || 0)
-  if (status >= 500 || status === 0 && !e?.code) return 'unavailable'
+  if (/<!doctype|<html|bad gateway|service unavailable|gateway time/.test(msg)) return 'unavailable'
+  const st = Number(status ?? e?.status ?? NaN)
+  if (st >= 500 || st === 0) return 'unavailable'
   return 'unknown'
 }
+/* Paths are collection/id. Anything else would be refused by the database, so we stop it here. */
+export const PATH_OK = /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:-]+$/
+export const MAX_DOC = 190000
+export const safeId = (s: string) => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_.:-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80)
 
+export const SINCE_SLACK = 5000
 const at = (s?: string | null) => { const n = s ? Date.parse(s) : NaN; return isNaN(n) ? 0 : n }
 /* Which of two database timestamps is later. Microseconds matter, so equal instants fall back to the text. */
 const later = (a: string, b: string) => { const x = at(a), y = at(b); return x !== y ? x > y : a > b }
@@ -187,10 +195,12 @@ export function createBackend(o: BackendOpts) {
   function applyRow(r: Row, force = false): boolean {
     if (!r || typeof r.path !== 'string') return false
     const cur = base.get(r.path)
-    if (r.updated_at && (!since || later(r.updated_at, since))) since = r.updated_at
+    if (r.updated_at && !r.local && (!since || later(r.updated_at, since))) since = r.updated_at
     if (r.deleted || r.data === null) {
-      if (cur && !force && !(r.version > cur.version || later(r.updated_at, cur.updated_at))) return false
-      gone.set(r.path, r.updated_at || new Date().toISOString())
+      if (cur && !force && !(r.version >= cur.version || later(r.updated_at, cur.updated_at))) return false
+      /* Only the database's clock goes in here. Ours may be minutes off. */
+      const when = r.updated_at || cur?.updated_at || ''
+      if (when && (!gone.get(r.path) || later(when, gone.get(r.path)!))) gone.set(r.path, when)
       if (!cur) return false
       base.delete(r.path); touched.set(r.path, Date.now()); touch(r.path)
       return true
@@ -204,11 +214,11 @@ export function createBackend(o: BackendOpts) {
   }
 
   async function call(fn: string, args: Record<string, any>): Promise<any> {
-    let res: { data: any; error: any }
+    let res: { data: any; error: any; status?: number }
     try { res = await client.rpc(fn, { p_key: key, ...args }) }
-    catch (e) { res = { data: null, error: e } }
+    catch (e) { res = { data: null, error: e, status: 0 } }
     if (res.error) {
-      const code = errorCode(res.error)
+      const code = errorCode(res.error, res.status)
       if (code === 'not_granted') setStatus('denied')
       else if (code === 'unavailable' && status !== 'denied') setStatus('offline')
       throw new BackendError(code, String(res.error?.message || code))
@@ -229,7 +239,10 @@ export function createBackend(o: BackendOpts) {
     if (!useSince) lastFull = startedAt
     inflight = (async () => {
       try {
-        const rows: Row[] = (await call('get_docs', useSince ? { p_since: since } : {})) || []
+        /* updated_at is stamped when a write starts and the commit can land a moment later, so look back a little.
+           Anything we already have is ignored by its version. */
+        const from = useSince ? new Date(at(since) - SINCE_SLACK).toISOString() : ''
+        const rows: Row[] = (await call('get_docs', useSince ? { p_since: from } : {})) || []
         if (!useSince) {
           const seen = new Set(rows.map(r => r.path))
           for (const p of [...base.keys()]) {
@@ -294,6 +307,7 @@ export function createBackend(o: BackendOpts) {
   /* ----- writes ----- */
   function write(path: string, kind: Op['kind'], data?: Record<string, any>): Promise<void> {
     if (status === 'denied') return Promise.reject(new BackendError('not_granted'))
+    if (!PATH_OK.test(path)) return Promise.reject(new BackendError('invalid_argument', 'invalid_path'))
     const op: Op = { kind, data: data ? clone(data) : undefined }
     ops.set(path, [...(ops.get(path) || []), op])
     touch(path)
@@ -301,13 +315,16 @@ export function createBackend(o: BackendOpts) {
       try {
         if (kind === 'delete') {
           await call('delete_doc', { p_path: path })
+          /* Our own delete: take it off the screen now. The database's broadcast brings the real time and version. */
           const cur = base.get(path)
-          applyRow({ path, data: null, version: (cur?.version || 0) + 1, updated_at: new Date().toISOString(), deleted: true }, true)
+          applyRow({ path, data: null, version: (cur?.version || 0) + 1, updated_at: '', deleted: true, local: true }, true)
         } else {
           const sent = kind === 'set' ? stripCleared(op.data) : wireNulls(op.data)
+          if (JSON.stringify(sent).length > MAX_DOC) throw new BackendError('invalid_argument', 'too_big')
           const res = await call('put_doc', { p_path: path, p_data: sent, p_mode: kind, p_by: o.by() })
           const row = Array.isArray(res) ? res[0] : res
-          if (isObj(row) && typeof row.path === 'string') applyRow(row as Row)
+          /* The database just told us this doc exists, so nothing we remembered about a delete can hide it. */
+          if (isObj(row) && typeof row.path === 'string') { gone.delete(row.path); applyRow(row as Row, !base.has(row.path)) }
         }
       } finally {
         const rest = (ops.get(path) || []).filter(x => x !== op)

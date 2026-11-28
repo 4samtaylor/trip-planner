@@ -14,7 +14,7 @@ function Row({ r }: { r: BookRow }) {
   const ro = !s.canEdit
   const b = s.bookings[r.key]
   /* Flights and stays carry details, so ticking them opens the right form instead of flipping a bare switch. */
-  const stop = r.stop ? s.stops.find(x => x.city === r.stop) : undefined
+  const stop = r.stop ? s.stops.find(x => x.id === r.stop || x.city === r.stop) : undefined
   const toggle = () => {
     if (r.flight) { s.closeSheet(); s.setFlightForm({ flight: r.flight }); return }
     if (r.leg && !r.booked) { s.closeSheet(); s.setFlightForm({ leg: r.leg }); return }

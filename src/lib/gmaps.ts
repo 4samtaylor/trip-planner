@@ -64,7 +64,12 @@ export const MAP_STYLE_DARK: google.maps.MapTypeStyle[] = [
 ]
 
 /* ---------- Places (New) ---------- */
-const LIST_FIELDS = ['id', 'displayName', 'location', 'formattedAddress', 'rating', 'userRatingCount', 'priceLevel', 'primaryType', 'googleMapsURI']
+/* Two field sets, because fields decide the price of a call.
+   RATED is for lists where the rating is the point (hotels, the spot finder). PLAIN is for adding a city or a sight:
+   no rating, count or price level, which keeps those calls in the cheaper tier. */
+const RATED_FIELDS = ['id', 'displayName', 'location', 'formattedAddress', 'rating', 'userRatingCount', 'priceLevel', 'primaryType', 'googleMapsURI']
+const PLAIN_FIELDS = ['id', 'displayName', 'location', 'formattedAddress', 'primaryType', 'googleMapsURI', 'types', 'addressComponents']
+const MAX_RESULTS = 10
 const PRICE: Record<string, number> = { FREE: 0, INEXPENSIVE: 1, MODERATE: 2, EXPENSIVE: 3, VERY_EXPENSIVE: 4 }
 const num = (v: any) => (typeof v === 'number' && isFinite(v) ? v : undefined)
 const coord = (loc: any): LL | undefined => {
@@ -106,8 +111,14 @@ export function toSpot(p: any): Spot {
 }
 
 const memo = new Map<string, Promise<any>>()
-function once<T>(key: string, run: () => Promise<T>): Promise<T> {
-  if (!memo.has(key)) { const p = run(); memo.set(key, p); p.catch(() => memo.delete(key)) }
+/* Remembered for the visit, and across reloads of this tab when `keepKey` is given (list searches). */
+function once<T>(key: string, run: () => Promise<T>, keepTab = false): Promise<T> {
+  if (!memo.has(key)) {
+    let saved: T | undefined
+    if (keepTab) try { const raw = sessionStorage.getItem('tp:g:' + key); if (raw) saved = JSON.parse(raw) } catch { /* no storage */ }
+    const p = saved !== undefined ? Promise.resolve(saved) : run().then(v => { if (keepTab) try { sessionStorage.setItem('tp:g:' + key, JSON.stringify(v)) } catch { /* full */ } return v })
+    memo.set(key, p); p.catch(() => memo.delete(key))
+  }
   return memo.get(key) as Promise<T>
 }
 const k = (c?: LL) => (c ? c.lat.toFixed(3) + ',' + c.lng.toFixed(3) : '')
@@ -116,26 +127,41 @@ export let placesCalls = 0   // how many billable requests this visit made, for 
 export function textSearch(g: G, o: { query: string; center?: LL; radius?: number; type?: string; max?: number }): Promise<Spot[]> {
   return once(`t|${o.query.toLowerCase()}|${k(o.center)}|${o.radius || ''}|${o.type || ''}`, async () => {
     placesCalls++
-    const req: any = { textQuery: o.query, fields: LIST_FIELDS, maxResultCount: o.max || 12 }
+    const req: any = { textQuery: o.query, fields: RATED_FIELDS, maxResultCount: Math.min(o.max || MAX_RESULTS, MAX_RESULTS) }
     if (o.type) req.includedType = o.type
     if (o.center) req.locationBias = { center: o.center, radius: o.radius || 5000 }
     const { places } = await (g.maps.places.Place as any).searchByText(req)
     return (places || []).map(toSpot).filter((s: Spot) => s.name)
-  })
+  }, true)
 }
-export function nearby(g: G, o: { center: LL; radius: number; types: string[]; max?: number; popular?: boolean }): Promise<Spot[]> {
-  return once(`n|${k(o.center)}|${o.radius}|${o.types.join(',')}|${o.popular ? 'p' : 'd'}`, async () => {
-    placesCalls++
-    const req: any = { fields: LIST_FIELDS, locationRestriction: { center: o.center, radius: o.radius }, includedPrimaryTypes: o.types, maxResultCount: o.max || 20, rankPreference: o.popular === false ? 'DISTANCE' : 'POPULARITY' }
-    const { places } = await (g.maps.places.Place as any).searchNearby(req)
-    return (places || []).map(toSpot).filter((s: Spot) => s.name)
-  })
+/* Types newer than the rest of the list. If Google refuses them, we ask again without. */
+const NEWER_TYPES = ['buddhist_temple', 'shinto_shrine']
+/* `anyType` matches a place by any of its types (a temple that is also a tourist attraction), not just its main one. */
+export function nearby(g: G, o: { center: LL; radius: number; types: string[]; anyType?: boolean; max?: number; popular?: boolean }): Promise<Spot[]> {
+  return once(`n|${k(o.center)}|${o.radius}|${o.types.join(',')}|${o.anyType ? 'a' : 'm'}|${o.popular === false ? 'd' : 'p'}`, async () => {
+    const ask = async (types: string[]) => {
+      placesCalls++
+      const req: any = { fields: RATED_FIELDS, locationRestriction: { center: o.center, radius: o.radius }, [o.anyType ? 'includedTypes' : 'includedPrimaryTypes']: types, maxResultCount: Math.min(o.max || MAX_RESULTS, MAX_RESULTS), rankPreference: o.popular === false ? 'DISTANCE' : 'POPULARITY' }
+      const { places } = await (g.maps.places.Place as any).searchNearby(req)
+      return (places || []).map(toSpot).filter((s: Spot) => s.name)
+    }
+    try { return await ask(o.types) }
+    catch (e) {
+      const older = o.types.filter(t => !NEWER_TYPES.includes(t))
+      if (older.length && older.length < o.types.length) return ask(older)
+      throw e
+    }
+  }, true)
 }
 
 export type Suggestion = { placeId: string; main: string; secondary: string; types: string[]; raw: any }
 export const newToken = (g: G) => new g.maps.places.AutocompleteSessionToken()
+/* Each billing session gets a number, so one session's answers are never replayed into another. */
+const tokenIds = new WeakMap<object, number>()
+let tokenN = 0
+const tokenId = (t: any) => { if (!t || typeof t !== 'object') return 0; if (!tokenIds.has(t)) tokenIds.set(t, ++tokenN); return tokenIds.get(t)! }
 export function suggest(g: G, input: string, o: { token?: any; center?: LL; types?: string[] } = {}): Promise<Suggestion[]> {
-  return once(`a|${input.toLowerCase()}|${(o.types || []).join(',')}|${k(o.center)}`, async () => {
+  return once(`a|${tokenId(o.token)}|${input.toLowerCase()}|${(o.types || []).join(',')}|${k(o.center)}`, async () => {
     placesCalls++
     const req: any = { input, sessionToken: o.token }
     if (o.types?.length) req.includedPrimaryTypes = o.types
@@ -146,12 +172,13 @@ export function suggest(g: G, input: string, o: { token?: any; center?: LL; type
     }))
   })
 }
-/* One place, with what a card needs. `from` is the autocomplete pick, which closes its billing session. */
+/* One place, with what the "add a place" card needs: where it is and what kind of thing it is. No ratings here.
+   `from` is the autocomplete pick, which closes its billing session. */
 export function placeBasics(g: G, placeId: string, from?: any): Promise<Spot> {
   return once('b|' + placeId, async () => {
     placesCalls++
     const p = from?.toPlace ? from.toPlace() : new (g.maps.places.Place as any)({ id: placeId })
-    await p.fetchFields({ fields: [...LIST_FIELDS, 'types', 'addressComponents'] })
+    await p.fetchFields({ fields: PLAIN_FIELDS })
     return toSpot(p)
   })
 }
@@ -160,17 +187,21 @@ export function placeDetails(g: G, placeId: string): Promise<Spot> {
   return once('d|' + placeId, async () => {
     placesCalls++
     const p = new (g.maps.places.Place as any)({ id: placeId })
-    await p.fetchFields({ fields: [...LIST_FIELDS, 'regularOpeningHours', 'websiteURI'] })
+    await p.fetchFields({ fields: [...RATED_FIELDS, 'regularOpeningHours', 'websiteURI'] })
     return toSpot(p)
   })
 }
-/* Photos cost the most, so only on an explicit tap. */
-export function placePhotos(g: G, placeId: string, max = 4): Promise<string[]> {
+/* Photos cost the most, so only on an explicit tap. Google asks that each photo's author is credited beside it. */
+export type Photo = { url: string; by: { name: string; uri?: string }[] }
+export function placePhotos(g: G, placeId: string, max = 4): Promise<Photo[]> {
   return once('p|' + placeId, async () => {
     placesCalls++
     const p = new (g.maps.places.Place as any)({ id: placeId })
     await p.fetchFields({ fields: ['photos'] })
-    return (p.photos || []).slice(0, max).map((ph: any) => ph.getURI({ maxWidth: 640, maxHeight: 480 })).filter(Boolean)
+    return (p.photos || []).slice(0, max).map((ph: any): Photo => ({
+      url: ph.getURI({ maxWidth: 640, maxHeight: 480 }),
+      by: (ph.authorAttributions || []).map((a: any) => ({ name: String(a.displayName || '').slice(0, 60), uri: /^https:\/\//.test(String(a.uri || '')) ? String(a.uri) : undefined })).filter((a: any) => a.name),
+    })).filter((x: Photo) => x.url)
   })
 }
 

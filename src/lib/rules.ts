@@ -173,7 +173,7 @@ function describe(kind: BookRow['kind'], date: Date | null, inst: Date | null, b
 export function buildBookRows(args: {
   places: Place[]; days: Day[]; nDays: number; bookings: Record<string, Booking>; start: Date | null; end: Date | null
   picked: (p: Place) => boolean
-  bases?: string[]; stays?: Record<string, string>; flights?: string
+  bases?: string[]; baseIds?: string[]; stays?: Record<string, string>; flights?: string
   japan?: boolean; travelers?: number
   legs?: Leg[]; booked?: Flight[]
 }): BookRow[] {
@@ -216,7 +216,7 @@ export function buildBookRows(args: {
     if (r.key === 'lodging' && bases.length) {
       /* One row per base. The plain "lodging" row stays only if someone already filled it in. */
       if (bookings.lodging) push('lodging', r.item, 'by', ruleDate(r, base), { note: r.note, cat: r.cat, rule: r })
-      bases.forEach(c => push('lodging-' + (slug(c) || c), 'Lodging in ' + c, 'by', ruleDate(r, base), { note: args.stays?.[c] || (norm(c) === 'kyoto' || norm(c) === 'hakone' ? 'Fills up early' : undefined), cat: r.cat, rule: r, stop: c }))
+      bases.forEach((c, bi) => push('lodging-' + (args.bases && args.baseIds?.[bi] || slug(c) || 'stop' + bi), 'Lodging in ' + c, 'by', ruleDate(r, base), { note: args.stays?.[c] || (norm(c) === 'kyoto' || norm(c) === 'hakone' ? 'Fills up early' : undefined), cat: r.cat, rule: r, stop: args.baseIds?.[bi] || c }))
       continue
     }
     if (r.key === 'flights' && (legs.length || flown.length)) {

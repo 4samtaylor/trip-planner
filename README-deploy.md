@@ -14,11 +14,11 @@ is added, to Google Maps for the live map and search. No server of its own.
 There are no accounts. A trip is opened with a secret **trip key** (20 characters or more). Whoever has the key
 can read and edit that trip, so treat the invite link like a house key.
 
-- The invite link is `https://4samtaylor.github.io/trip-planner/?t=KEY`.
+- The invite link is `https://4samtaylor.github.io/trip-planner/?t=KEY`. Keys are URL-safe (letters, digits, `-` and `_`), so the link needs no escaping.
+- The easy way to get it: **Settings > Copy invite link**. Use that button rather than typing the link by hand.
 - On first open the site reads `t`, saves it on that device (`localStorage` `tp:key`), and removes it from the
   address bar, so it doesn't end up in screenshots or browser history suggestions.
 - After that, plain `https://4samtaylor.github.io/trip-planner/` opens the same trip on that device.
-- **Settings > Copy invite link** copies the link to send to the other person.
 - **Settings > Leave this trip on this device** forgets the key and the saved copy on that device. Nothing is
   deleted from the trip; the invite link opens it again.
 - First time on a device the site asks **Who are you?** with the people already on the trip as buttons, plus
@@ -31,8 +31,9 @@ The key is sent only to the Supabase functions (`get_docs`, `put_doc`, `delete_d
 is `trip-` plus the first 32 hex characters of the key's SHA-256, so the key itself never appears in a channel
 name. A copy of the plan is kept in `localStorage` on each device so it still opens with no signal.
 
-**To invite someone to the existing trip:** build `https://4samtaylor.github.io/trip-planner/?t=<the trip key>`,
-open it once yourself, pick "Samuel", then use Copy invite link from Settings.
+**To invite someone to the existing trip:** open the trip yourself, go to Settings, and press **Copy invite link**.
+Paste that into a message to them. (The very first time, before anyone has the link, the owner builds it once as
+`https://4samtaylor.github.io/trip-planner/?t=<the trip key>`.)
 
 ## 2. Setting the Google Maps key
 
