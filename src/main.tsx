@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import './v4.css'
 import './v5.css'
+import './v6.css'
 import { registerSW } from './lib/push'
 import App from './App.tsx'
 

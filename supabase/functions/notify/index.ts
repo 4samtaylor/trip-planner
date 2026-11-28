@@ -66,6 +66,27 @@ function kindOf(r: Row): { kind: string; city?: string; name?: string } | null {
   if (col === 'comments') return r.op === 'create' ? { kind: 'comment', name: String(a?.text || '') } : null
   if (col === 'checklist') return r.op === 'create' ? { kind: 'todo' } : a?.done && !b?.done ? { kind: 'ticked' } : null
   if (col === 'expenses') return r.op === 'create' ? { kind: 'cost' } : null
+  /* v6: proposals, I'm in, locks, picks and nudges. */
+  if (col === 'props') {
+    if (r.path.startsWith('props/m-') || a?.by === 'planner') return a && b && !b.in?.[by] && a.in?.[by] ? { kind: 'in', name: String(a.dec || '') } : null
+    if (r.op === 'create' && a?.by === by) return { kind: 'prop', name: String(a.dec || '') }
+    return a && b && !b.in?.[by] && a.in?.[by] ? { kind: 'in', name: String(a.dec || '') } : null
+  }
+  if (col === 'picks') return { kind: 'picks' }
+  if (col === 'nudges') return { kind: 'nudge', name: String(a?.dec || ''), to: Array.isArray(a?.to) ? a.to : [] } as any
+  return null
+}
+const DEC_WORD = (dec: string) => (dec === 'when' ? 'when to go' : dec === 'dates' ? 'dates' : dec === 'route' ? 'a route' : dec === 'airports' ? 'airports' : dec.startsWith('area:') ? 'where to stay' : dec.startsWith('stay:') ? 'a place to stay' : 'something')
+const STEP_OF = (dec: string) => (dec === 'when' || dec === 'dates' ? 'when' : dec === 'route' ? 'route' : dec === 'airports' ? 'flights' : 'stays')
+/* Push copy is always one decision when there is one: "Alex suggested a route. In, or change it?" */
+function oneDecision(rows: Row[], person: string, names: Map<string, string>): { body: string; hash: string } | null {
+  for (const r of rows.slice().reverse()) {
+    const k = kindOf(r) as any
+    if (!k) continue
+    const who = names.get(r.by || '') || 'Your friend'
+    if (k.kind === 'nudge' && k.to.includes(person)) return { body: who + ' is waiting on you for ' + DEC_WORD(k.name) + '. In, or change it?', hash: 'd/' + STEP_OF(k.name) }
+    if (k.kind === 'prop') return { body: who + ' suggested ' + DEC_WORD(k.name) + '. In, or change it?', hash: 'd/' + STEP_OF(k.name) }
+  }
   return null
 }
 
@@ -98,6 +119,9 @@ function phrases(rows: Row[]): { n: number; parts: string[] } {
   if (c.comment) parts.push('left ' + (c.comment === 1 ? 'a comment' : plural(c.comment, 'comment')))
   if (c.todo || c.ticked) parts.push('updated the to-do list')
   if (c.cost) parts.push('logged a shared cost')
+  if (c.prop) parts.push('suggested ' + plural(c.prop, 'change'))
+  if (c.in) parts.push('got in on ' + plural(c.in, 'plan'))
+  if (c.picks) parts.push('picked places on the map')
   if (!parts.length && n) parts.push('made some changes')
   return { n, parts }
 }
@@ -142,7 +166,7 @@ Deno.serve(async req => {
 
       for (const s of subs as Sub[]) {
         const from = s.last_sent && new Date(s.last_sent) > new Date(since) ? new Date(s.last_sent) : new Date(since)
-        const mine = rows.filter(r => r.by !== s.person && new Date(r.at) > from)
+        const mine = rows.filter(r => r.by !== s.person && new Date(r.at) > from && !(r.path.startsWith('nudges/') && !(Array.isArray(r.after?.to) && r.after.to.includes(s.person))))
         if (!mine.length) continue
         const newest = mine[mine.length - 1].at
         const { n, parts } = phrases(mine)
@@ -159,12 +183,14 @@ Deno.serve(async req => {
         /* An @mention is the one thing worth saying first. */
         const mention = mine.find(r => r.path.startsWith('comments/') && r.op === 'create' && Array.isArray(r.after?.mentions) && r.after.mentions.includes(s.person))
         const title = mention ? (names.get(mention.by!) || 'Your friend') + ' mentioned you' : tripName
+        const one = mention ? null : oneDecision(mine, s.person, names)
         const body = mention ? String(mention.after?.text || '').slice(0, 160)
+          : one ? one.body
           : n === 1 ? name + ' ' + parts[0] + '.'
           : name + ' made ' + plural(n, 'change') + ' to ' + tripName + ': ' + parts.slice(0, 3).join(', ') + '.'
         const open = typeof s.sub?.open === 'string' ? s.sub.open : ''
         try {
-          await webpush.sendNotification({ endpoint: s.sub.endpoint, keys: s.sub.keys }, JSON.stringify({ title, body, open, tag: open || 'trip', mention: !!mention }), { TTL: 3600, urgency: mention ? 'high' : 'normal' })
+          await webpush.sendNotification({ endpoint: s.sub.endpoint, keys: s.sub.keys }, JSON.stringify({ title, body, open, tag: open || 'trip', mention: !!mention, ...(one ? { hash: one.hash } : {}) }), { TTL: 3600, urgency: mention ? 'high' : 'normal' })
           await db.from(T.subs).update({ last_sent: new Date().toISOString() }).eq(T.trip, trip).eq('endpoint', s.endpoint)
           sent++
         } catch (e: any) {

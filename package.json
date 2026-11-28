@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "test": "node --test tests/unit/*.test.mjs",
-    "test:e2e": "python3 tests/e2e.py && python3 tests/e2e_v5.py"
+    "test:e2e": "python3 tests/e2e.py && python3 tests/e2e_v5.py && python3 tests/e2e_v6.py"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^2.1.3",

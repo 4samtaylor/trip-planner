@@ -1,7 +1,7 @@
 """End-to-end walk of the v4 planner (Playwright), against the local fake backend and a fake google.maps.
 Serves dist/, walks every flow in the brief at 1200px and 390px, and saves screenshots to /tmp/v4-*.png.
 Exits non-zero on any failed check or page error. Run `npm run build` first."""
-import datetime, re, sys, urllib.parse
+import datetime, re, sys, time, urllib.parse
 sys.path.insert(0, __import__('os').path.dirname(__file__))
 from harness import *
 from playwright.sync_api import sync_playwright
@@ -11,8 +11,7 @@ _open = open_page
 
 
 def open_page(b, w=1200, **kw):
-    """The v4 walks start on the Map tab, where the trip view now lives."""
-    kw.setdefault('hash_', '#map')
+    """v6: the Trip tab is Home, so the walks start there unless they say otherwise."""
     return _open(b, w, **kw)
 
 
@@ -121,226 +120,34 @@ def finish(pg, name):
 
 
 # ---------------------------------------------------------------- the main walk
+# v6 cut the Map tab (flight bar, add-a-stop search, route strip, stop page and its hotel search): routes, airports and
+# stays are proposals on the Trip tab now, covered by tests/e2e_v6.py. This walk starts from a planned trip and covers
+# what v4 built that v6 keeps: the days, the spot finder, the ideas bucket, the Wallet and Settings.
+KYOTO_STAY = {'name': 'Garden Inn Kyoto', 'placeId': 'fk_gardeninn', 'lat': 35.0037, 'lng': 135.7788, 'address': '1-2 Higashiyama, Kyoto', 'rating': 4.4, 'ratings': 1800,
+              'confirmation': 'KYO-7788', 'price': 640, 'bookedBy': SAM, 'checkin': '2027-04-11', 'checkout': '2027-04-14'}
+
+
+def planned_seed():
+    return seed(alex=True, extra={
+        'trip/main': {'start': '2027-04-06', 'end': '2027-04-16', 'length': 'dates', 'flightPlan': [{'from': 'SFO', 'to': 'HND', 'date': '2027-04-06'}, {'from': 'KIX', 'to': 'SFO', 'date': '2027-04-16'}]},
+        'people/' + SAM: {'homeAirport': 'SFO'},
+        'stops/tokyo': {'nights': 4, 'lat': 35.6812, 'lng': 139.7671, 'country': 'JP'}, 'stops/hakone': {'order': 20, 'lat': 35.2324, 'lng': 139.1069, 'country': 'JP'},
+        'stops/kyoto': {'city': 'Kyoto', 'nights': 3, 'order': 25, 'sideTrips': [], 'lat': 35.0116, 'lng': 135.7681, 'country': 'JP', 'area': 'Gion or Kawaramachi', 'stay': KYOTO_STAY},
+        'stops/osaka': {'nights': 2, 'order': 30, 'lat': 34.6937, 'lng': 135.5023, 'country': 'JP'},
+        'bookings/lodging-kyoto': {'status': 'booked', 'code': 'KYO-7788', 'cost': 640, 'owner': SAM},
+        'flights/f1': {'from': 'SFO', 'to': 'HND', 'date': '2027-04-06', 'airline': 'ANA', 'number': 'NH107', 'departTime': '11:05', 'arriveTime': '14:25', 'price': 980, 'priceIsTotal': False, 'code': 'ABC123', 'bookedBy': SAM, 'order': 0},
+    })
+
+
 def walk(b, w):
     tag = str(w)
     print(f'\n== main walk at {w}px ==')
-    reset(seed(alex=True))
-    pg = open_page(b, w, me=None)
-    pg.wait_for_selector('.gate-card h1')
-    check('invited you to plan Japan 2027' in pg.locator('.gate-card h1').inner_text(), 'invite link opens on the invite: ' + pg.locator('.gate-card h1').inner_text())
-    check('t=' not in pg.url and pg.evaluate("localStorage.getItem('tp:key')") == KEY, 'trip key moved from the address bar to this device')
-    pg.click('.lockbtn'); pg.wait_for_selector('.who')
-    check(pg.locator('.gate-card h1').inner_text() == 'What should we call you?' and pg.locator('.who').count() == 2 and pg.locator('.who-new').count() == 1, 'existing people as big buttons, plus "I’m someone new"')
-    shot(pg, f'who-{tag}')
-    pg.locator('.who', has_text='Samuel').click()
-    skip_intro(pg)
-    pg.wait_for_selector('.fbar')
-    check(pg.evaluate("localStorage.getItem('tp:me')") == SAM, 'chosen person remembered on this device')
-    check(pg.locator('.hero[data-map="live"] .fk-map').count() == 1, 'live map is the hero')
-    check(len(pins(pg, 'Place ')) == 3, 'three numbered stop markers on the map')
-    check(pg.locator('.hero .fk-route').count() >= 1, 'route line joins the stops')
-    check('flying from' in h2(pg), 'guide starts at Dates & flights: ' + h2(pg))
-    guide_close(pg)
-    shot(pg, f'trip-start-{tag}')
-
-    # ---- dates & flights
-    airport(pg, 'From', 'san fr', 'SFO')
-    tap(pg, '.fbar button.fcell[aria-label^="To"]')
-    pg.keyboard.type('Japan', delay=10); pg.wait_for_timeout(300)
-    rows = pg.locator('.af-row em').all_inner_texts()
-    check(pg.locator('.af-head').inner_text().upper() == 'AIRPORTS IN JAPAN' and len(rows) >= 6, f'typing "Japan" lists that country\'s airports: {rows}')
-    check(rows[:2] == ['HND', 'NRT'] or set(rows[:3]) >= {'HND', 'NRT'}, 'large Japanese airports come first')
-    check(all(pg.locator('.af-row b').nth(i).inner_text() for i in range(3)), 'each airport row shows its city')
-    shot(pg, f'airports-japan-{tag}', full=False)
-    tap(pg, pg.locator('.af-row', has=pg.locator('em', has_text='HND')))
-    tap(pg, '.fbar .dc button.fcell')
-    check((pg.locator('[data-cal-sheet] .cal-m').count() >= 12) if mobile(pg) else (pg.locator('.cal-m').count() == 2), 'range calendar: ' + ('a full-screen sheet of scrolling months on a phone' if mobile(pg) else 'two months'))
-    pg.keyboard.press('Escape')
-    pick_dates(pg, '2027-04-06', '2027-04-16')
-    d = docs()
-    check(d['trip/main'].get('flightPlan') == [{'from': 'SFO', 'to': 'HND', 'date': '2027-04-06'}, {'from': 'HND', 'to': 'SFO', 'date': '2027-04-16'}], 'flight plan saved as two legs')
-    check(d['trip/main'].get('start') == '2027-04-06' and d['trip/main'].get('end') == '2027-04-16', 'flight dates are the trip dates')
-    check(d['people/' + SAM].get('homeAirport') == 'SFO', 'home airport remembered on the person')
-    href = pg.locator('.fbar-x a.find').get_attribute('href')
-    q = urllib.parse.unquote(href.split('?q=')[1])
-    check(href.startswith('https://www.google.com/travel/flights?q=') and q == 'Flights from SFO to HND on 2027-04-06 returning on 2027-04-16 for 2 adults', 'round trip Google Flights link: ' + q)
-    check(pg.locator('.fbar-x a.find').get_attribute('target') == '_blank', 'flight search opens in a new tab')
-    # open jaw
-    tap(pg, '.ftog input')
-    airport(pg, 'Fly home from', 'osaka', 'KIX')
-    href = pg.locator('.fbar-x a.find').get_attribute('href')
-    q = urllib.parse.unquote(href.split('?q=')[1])
-    check(q == 'Flights from SFO to HND on 2027-04-06 returning from KIX on 2027-04-16 for 2 adults', 'open-jaw Google Flights link: ' + q)
-    alts = pg.locator('.fbar-alt a').evaluate_all('els => els.map(e => e.href)')
-    check('https://www.kayak.com/flights/SFO-HND/2027-04-06/KIX-SFO/2027-04-16/2adults' in alts, 'Kayak link filled: ' + str(alts[:1]))
-    check('Apr 6' in pg.locator('.top .meta').inner_text() and '5 of 10 nights' in pg.locator('.top .meta').inner_text(), 'header shows the dates and nights: ' + pg.locator('.top .meta').inner_text())
-    check(len(pins(pg, 'Land at HND')) == 1 and len(pins(pg, 'Fly home from KIX')) == 1 and pg.locator('.hero .fk-air').count() == 2, 'arrival and departure airports drawn on the map')
-    shot(pg, f'flightbar-{tag}', full=False)
-    # multi-city
-    tap(pg, pg.locator('.fbar-x .link', has_text='Add a flight'))
-    check(pg.locator('.flegs li').count() == 2, 'multi-city: the two flights become a list')
-    tap(pg, pg.locator('.fmulti-f .btn', has_text='Add a flight'))
-    check(pg.locator('.flegs li').count() == 3, 'a third flight can be added')
-    airport(pg, 'To', 'seoul', 'ICN', scope='.flegs li[data-leg="1"]')   # KIX -> ICN
-    airport(pg, 'From', 'seoul', 'ICN', scope='.flegs li[data-leg="2"]')
-    airport(pg, 'To', 'SFO', 'SFO', scope='.flegs li[data-leg="2"]')
-    pick_dates(pg, '2027-04-13', cell='.flegs li[data-leg="1"] .dc button.fcell')
-    pick_dates(pg, '2027-04-16', cell='.flegs li[data-leg="2"] .dc button.fcell')
-    href = pg.locator('.fmulti-f a.find').get_attribute('href')
-    q = urllib.parse.unquote(href.split('?q=')[1])
-    check(q == 'Flights from SFO to HND on 2027-04-06, then from KIX to ICN on 2027-04-13, then from ICN to SFO on 2027-04-16 for 2 adults', 'multi-city combined link: ' + q)
-    per = [urllib.parse.unquote(u) for u in pg.locator('.fbar-alt a').evaluate_all('els => els.map(e => e.href)') if 'google.com' in u]
-    check(len(per) == 3 and per[1].endswith('Flights from KIX to ICN on 2027-04-13 one way for 2 adults'), 'multi-city: one link per flight')
-    shot(pg, f'multicity-{tag}', full=False)
-    tap(pg, '.flegs li[data-leg="2"] button[aria-label="Remove flight 3"]')
-    airport(pg, 'To', 'SFO', 'SFO', scope='.flegs li[data-leg="1"]')
-    pick_dates(pg, '2027-04-16', cell='.flegs li[data-leg="1"] .dc button.fcell')
-    tap(pg, pg.locator('.fbar-x .link', has_text='Back to a simple round trip'))
-    check(pg.locator('.fbar').count() == 1 and docs()['trip/main']['flightPlan'][1] == {'from': 'KIX', 'to': 'SFO', 'date': '2027-04-16'}, 'back to an open-jaw round trip')
-    # we booked a flight
-    tap(pg, pg.locator('.fbar-x .link', has_text='We booked a flight'))
-    pg.fill('.fform input[placeholder="e.g. ANA"]', 'ANA'); pg.fill('.fform input[placeholder="e.g. NH107"]', 'NH107')
-    pg.locator('.fform input[type=time]').nth(0).fill('11:05'); pg.locator('.fform input[type=time]').nth(1).fill('14:25')
-    pg.fill('.fform input[type=number]', '980'); pg.fill('.fform input[placeholder="Code"]', 'ABC123')
-    shot(pg, f'flight-form-{tag}', full=False)
-    pg.click('.fform .btn.pri'); pg.wait_for_timeout(400)
-    fl = [v for k, v in docs().items() if k.startswith('flights/')]
-    check(len(fl) == 1 and fl[0]['from'] == 'SFO' and fl[0]['to'] == 'HND' and fl[0]['number'] == 'NH107' and fl[0]['code'] == 'ABC123' and fl[0]['price'] == 980 and fl[0]['bookedBy'] == SAM, 'booked flight saved under flights/')
-    check('NH107' in pg.locator('.fbooked').inner_text(), 'booked flight shows under the bar')
-
-    # ---- places: search, map tap, popular
-    pg.fill('.psearch input', 'Kana'); pg.wait_for_timeout(600)
-    check(pg.locator('.ps-row').first.inner_text().startswith('Kanazawa'), 'place search suggests Kanazawa')
-    shot(pg, f'place-search-{tag}', full=False)
-    pg.locator('.ps-row').first.click(); pg.wait_for_selector('.found')
-    check('Add Kanazawa to the trip' in pg.locator('.found').inner_text() and len(pins(pg, 'Kanazawa')) == 1, 'a card offers to add it, with a pin on the map')
-    check(pg.locator('.found a', has_text='Open in Google Maps').count() == 1, 'place card links to Google Maps')
-    shot(pg, f'place-found-{tag}', full=False)
-    pg.locator('.found .btn.pri').click(); pg.wait_for_timeout(500)
-    d = docs()
-    k = d.get('stops/kanazawa', {})
-    check(k.get('placeId') == 'city_kanazawa' and abs(k.get('lat', 0) - 36.56) < 0.01 and k.get('country') == 'JP', 'new stop keeps placeId, coordinates and country')
-    order = [s['city'] for s in sorted([v for kk, v in d.items() if kk.startswith('stops/')], key=lambda s: s['order'])]
-    check(order == ['Tokyo', 'Hakone', 'Kanazawa', 'Osaka'], 'it lands where it adds the least travel: ' + ' > '.join(order))
-    check('added as Place 3' in toast(pg), 'toast says where it went: ' + toast(pg))
-    pg.fill('.psearch input', 'fuji'); pg.wait_for_timeout(600)
-    check('Spot' in pg.locator('.ps-row', has_text='Mount Fuji').inner_text(), 'an attraction is marked as a spot in the results')
-    pg.locator('.ps-row', has_text='Mount Fuji').click(); pg.wait_for_selector('.found')
-    check('Save as a spot in Hakone' in pg.locator('.found .btn.pri').inner_text() and pg.locator('.found .btn', has_text='Make it a stop').count() == 1, '"Add Mt. Fuji" files as an idea near the closest stop, or can be a stop')
-    pg.locator('.found .btn.pri').click(); pg.wait_for_timeout(400)
-    fj = [v for kk, v in docs().items() if kk.startswith('places/') and v.get('name') == 'Mount Fuji']
-    check(len(fj) == 1 and fj[0]['city'] == 'Hakone' and fj[0].get('placeId') == 'poi_fuji' and 'lat' in fj[0] and fj[0].get('mapsUrl') and 'rating' not in fj[0], 'idea saved with its place details, and no rating was paid for')
-    ff = [c['req']['fields'] for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'fetchFields']
-    check(ff and all(not ({'rating', 'userRatingCount', 'priceLevel'} & set(f)) for f in ff), 'adding a city or a sight never asks for rating, count or price level')
-    ac = [c['req'] for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'autocomplete']
-    check(all(c['hasToken'] for c in ac), 'autocomplete always carries a session token')
-    # tap a city label on the map
-    pg.locator('.hero .fk-poi[data-id="city_kyoto"]').evaluate('el => el.click()'); pg.wait_for_selector('.found')
-    check('Add Kyoto to the trip' in pg.locator('.found').inner_text(), 'tapping a city on the map opens "Add Kyoto to the trip"')
-    pg.locator('.found .btn.pri').click(); pg.wait_for_timeout(500)
-    cities = pg.locator('.srow-c b').all_inner_texts()
-    check(cities == ['Tokyo', 'Hakone', 'Kanazawa', 'Kyoto', 'Osaka'], 'places in order: ' + ' > '.join(cities))
-    check(pg.locator('.srow-c small').all_inner_texts()[:2] == ['PLACE 1', 'PLACE 2'] or pg.locator('.srow-c small').first.inner_text().lower() == 'place 1', 'cards are labelled Place 1, 2, 3')
-    check([p.split(':')[0] for p in pins(pg, 'Place ')] == ['Place 1', 'Place 2', 'Place 3', 'Place 4', 'Place 5'], 'five numbered markers')
-    tap(pg, pg.locator('.pop-c', has_text='Nara'))
-    check('day trip from Kyoto' in toast(pg) and docs()['stops/kyoto']['sideTrips'] == ['Nara'], 'popular stop Nara attaches as a day trip: ' + toast(pg))
-    shot(pg, f'places-{tag}')
-
-    # ---- route & nights
-    leg = pg.locator('.srow[data-stop="hakone"] .srow-leg').inner_text()
-    check('about' in leg and 'Directions' in leg, 'unknown leg is an estimate labelled "about": ' + leg.replace('\n', ' '))
-    check('google.com/maps/dir/?api=1' in pg.locator('.srow[data-stop="hakone"] .srow-leg a').get_attribute('href') and 'travelmode=transit' in pg.locator('.srow[data-stop="hakone"] .srow-leg a').get_attribute('href'), 'Directions deep link to Google Maps')
-    check('Romancecar' in pg.locator('.srow[data-stop="tokyo"] .srow-leg').inner_text(), 'Japan timetable used where known')
-    tap(pg, '.srow[data-stop="kanazawa"] button[aria-label="Move Kanazawa later"]')
-    check(pg.locator('.srow-c b').all_inner_texts()[2:4] == ['Kyoto', 'Kanazawa'], 'arrow reorder works')
-    check(pg.locator('.strip-h .btn', has_text='Best order').count() == 1, '"Best order" appears when the route could be shorter')
-    tap(pg, pg.locator('.strip-h .btn', has_text='Best order'))
-    check(pg.locator('.srow-c b').all_inner_texts() == ['Tokyo', 'Hakone', 'Kanazawa', 'Kyoto', 'Osaka'], 'best order: arrival airport to departure airport')
-    total = lambda: sum(v['nights'] for kk, v in docs().items() if kk.startswith('stops/'))
-    t0, k0 = total(), docs()['stops/kyoto']['nights']
-    check(f'{t0} of 10 nights' in pg.locator('.strip-n').inner_text(), 'nights-used bar counts against the flight dates: ' + pg.locator('.strip-n').inner_text())
-    tap(pg, '.srow[data-stop="kyoto"] button[aria-label="One more night in Kyoto"]')
-    check(docs()['stops/kyoto']['nights'] == k0 + 1 and f'{t0 + 1} of 10 nights' in pg.locator('.strip-n').inner_text(), 'nights stepper updates the bar: ' + pg.locator('.strip-n').inner_text())
-    tap(pg, pg.locator('.toast button', has_text='Undo').last); pg.wait_for_timeout(500)
-    check(docs()['stops/kyoto']['nights'] == k0, 'Undo puts the night back')
-    # remove a stop and undo
-    tap(pg, '.srow[data-stop="kanazawa"] .menu > button'); tap(pg, pg.locator('.menu-pop button', has_text='Take Kanazawa off'))
-    check('stops/kanazawa' not in docs(), 'stop removed')
-    tap(pg, pg.locator('.toast button', has_text='Undo').last); pg.wait_for_timeout(600)
-    check(docs().get('stops/kanazawa', {}).get('placeId') == 'city_kanazawa', 'Undo brings the stop back with its details')
-    tap(pg, '.srow[data-stop="kanazawa"] .menu > button'); tap(pg, pg.locator('.menu-pop button', has_text='Take Kanazawa off')); pg.wait_for_timeout(300)
-    check(pg.locator('.strip-n .off').count() == 1, 'a mismatch with the flight dates is flagged: ' + pg.locator('.strip-n').inner_text())
-    while total() != 10:
-        tap(pg, '.srow[data-stop="tokyo"] button[aria-label="One ' + ('more night' if total() < 10 else 'night fewer') + ' in Tokyo"]'); pg.wait_for_timeout(250)
-    check('10 of 10 nights' in pg.locator('.strip-n').inner_text() and pg.locator('.strip-n .off').count() == 0, 'all ten nights placed')
-    shot(pg, f'route-{tag}')
-
-    # ---- stays
-    tap(pg, '.srow[data-stop="kyoto"] .srow-link >> nth=0')
-    pg.wait_for_selector('.stop-page .hsearch')
-    sd = sorted([v for kk, v in docs().items() if kk.startswith('stops/')], key=lambda x: x['order'])
-    off = sum(x['nights'] for x in sd[:[x['city'] for x in sd].index('Kyoto')])
-    cin = datetime.date(2027, 4, 6) + datetime.timedelta(days=off); cout = cin + datetime.timedelta(days=docs()['stops/kyoto']['nights'])
-    CIN, COUT = cin.isoformat(), cout.isoformat()
-    check(f'Apr {cin.day}' in pg.locator('.stop-h p').inner_text() and f'Apr {cout.day}' in pg.locator('.stop-h p').inner_text(), 'stop dates follow the chain: ' + pg.locator('.stop-h p').inner_text())
-    check(pg.locator('.area').count() == 2 and 'Our pick' in pg.locator('.area').first.inner_text(), 'neighbourhood chips with "Our pick"')
-    shot(pg, f'stay-empty-{tag}')
-    tap(pg, pg.locator('.area', has_text='Gion'))
-    pg.wait_for_selector('.hrow')
-    n = pg.locator('.hlist:not(.short) .hrow').count()
-    check(n == 8 and len(pins(pg)) >= 8, f'hotel results as a list and as pins: {n} rows, {len(pins(pg))} pins')
-    row0 = pg.locator('.hlist:not(.short) .hrow').first.inner_text()
-    check(re.search(r'\d\.\d', row0) and 'from the centre' in row0 and '$' in row0, 'each hotel shows rating, count, price level and distance: ' + row0.replace('\n', ' '))
-    call = [c for c in pg.evaluate('window.__GCALLS') if c['fn'] == 'searchByText'][-1]['req']
-    check(call['includedType'] == 'lodging' and 'Gion' in call['textQuery'] and 'Kyoto' in call['textQuery'] and 'locationBias' in call and call['maxResultCount'] <= 10 and set(call['fields']) == {'id', 'displayName', 'location', 'formattedAddress', 'rating', 'userRatingCount', 'priceLevel', 'primaryType', 'googleMapsURI'}, 'hotel search asks only for list fields: ' + call['textQuery'])
-    check(docs()['stops/kyoto'].get('area') == 'Gion or Kawaramachi', 'the chosen neighbourhood is saved')
-    tap(pg, '.hlist:not(.short) .hrow >> nth=1 >> .heart')
-    tap(pg, '.hlist:not(.short) .hrow >> nth=0 >> .heart')
-    sl = docs()['stops/kyoto'].get('shortlist', {})
-    check(len(sl) == 2 and all(v['votes'] == {SAM: 'yes'} and 'lat' in v and 'rating' in v for v in sl.values()), 'shortlist saved on the stop with cached details and my vote')
-    tap(pg, '.hlist:not(.short) .hrow >> nth=0 >> .hrow-t')
-    pg.wait_for_selector('.hdetail')
-    name = pg.locator('.hlist:not(.short) .hrow').first.locator('.hrow-t > b').inner_text()
-    links = pg.locator('.hd-prices a').evaluate_all('els => els.map(e => e.href)')
-    check(any(u.startswith('https://www.booking.com/searchresults.html?ss=') and f'checkin={CIN}' in u and f'checkout={COUT}' in u and 'group_adults=2' in u and 'no_rooms=1' in u for u in links), 'Booking.com link with dates and travelers: ' + next((u for u in links if 'booking' in u), ''))
-    check(any(u.startswith('https://www.google.com/travel/search?q=') for u in links) and any(u.startswith(f'https://www.airbnb.com/s/Kyoto/homes?checkin={CIN}&checkout={COUT}&adults=2') for u in links), 'Google Hotels and Airbnb links too')
-    check(pg.locator('.hdetail a', has_text='Reviews and photos on Google Maps').count() == 1 and pg.locator('.hdetail a', has_text='Website').count() == 1, 'detail links: Google Maps reviews and the website')
-    before = len([c for c in pg.evaluate('window.__GCALLS') if 'photos' in (c['req'].get('fields') or [])])
-    tap(pg, pg.locator('.hdetail .link', has_text='Photos')); pg.wait_for_selector('.hd-photos img')
-    after = len([c for c in pg.evaluate('window.__GCALLS') if 'photos' in (c['req'].get('fields') or [])])
-    check(before == 0 and after == 1 and pg.locator('.hd-photos img').count() == 3, 'photos are fetched only on tap, for one place')
-    cap = pg.locator('.hd-photos figcaption').all_inner_texts()
-    check(len(cap) == 3 and cap[0] == 'Photo: Aiko T' and pg.locator('.hd-photos figcaption a').first.get_attribute('href').startswith('https://maps.google.com/maps/contrib/'), 'each photo carries its author credit: ' + ' / '.join(cap))
-    shot(pg, f'stay-results-{tag}')
-    shot(pg, f'stay-map-{tag}', full=False)
-    tap(pg, pg.locator('.hdetail .btn', has_text='We booked this'))
-    pg.fill('.bookform input[type=number]', '640'); pg.fill('.bookform input[placeholder="Code"]', 'KYO-7788')
-    check(pg.locator('.bookform input[type=date]').nth(0).input_value() == CIN and pg.locator('.bookform input[type=date]').nth(1).input_value() == COUT, 'check-in and check-out prefilled from the plan')
-    pg.click('.bookform .btn.pri'); pg.wait_for_timeout(500)
-    d = docs()
-    st = d['stops/kyoto'].get('stay')
-    check(isinstance(st, dict) and st['name'] == name and st['confirmation'] == 'KYO-7788' and st['price'] == 640 and st['bookedBy'] == SAM and st['checkin'] == CIN and 'placeId' in st and 'lat' in st, 'stay saved on the stop with booking details')
-    check(d.get('bookings/lodging-kyoto', {}).get('status') == 'booked' and d['bookings/lodging-kyoto'].get('code') == 'KYO-7788' and d['bookings/lodging-kyoto'].get('cost') == 640, 'lodging booking row written too')
-    check(pg.locator('.staycard.booked').count() == 1 and 'KYO-7788' in pg.locator('.staycard').inner_text() and len(pins(pg, 'Sleeping at')) == 1, 'booked stay card with the code, hotel pinned on the map')
-    shot(pg, f'stay-booked-{tag}')
-    # the other person votes on the shortlist: a disagreement surfaces
-    other = [k for k in sl.keys() if sl[k]['name'] != name][0]
-    rpc('put_doc', 'stops/kyoto', {'shortlist': {other: {'votes': {ALEX: 'pass'}}}, **stamp(kind='shortlist')})
-    pg.wait_for_timeout(600)
-    check('differently' in pg.locator('#shortlist').inner_text(), 'shortlist disagreement surfaces: ' + pg.locator('#shortlist .tip').inner_text())
-    # something not on the map (Osaka)
-    pg.evaluate("location.hash = '#stop/osaka'"); pg.wait_for_selector('.stop-h h2:has-text("Osaka")')
-    tap(pg, pg.locator('.link', has_text='Booked an Airbnb'))
-    pg.fill('.bookform input[placeholder="e.g. Gion townhouse"]', 'Namba loft'); pg.fill('.bookform input[placeholder="https://"]', 'https://www.airbnb.com/rooms/1')
-    tap(pg, pg.locator('.bookform .btn', has_text='Pick on map'))
-    check(pg.locator('.map-pick').count() == 1, 'pick-on-map mode asks for a tap')
-    box = pg.locator('.hero .fk-map').bounding_box()
-    pg.mouse.click(box['x'] + box['width'] * 0.6, box['y'] + box['height'] * 0.55); pg.wait_for_timeout(300)
-    check(len(pins(pg, 'Your stay')) == 1, 'a pin drops where you tapped')
-    pg.fill('.bookform input[placeholder="Code"]', 'HMXY12')
-    tap(pg, '.bookform .btn.pri'); pg.wait_for_timeout(400)
-    so = docs()['stops/osaka'].get('stay')
-    check(isinstance(so, dict) and so['name'] == 'Namba loft' and so['url'].startswith('https://www.airbnb.com') and abs(so['lat'] - 34.69) < 0.2 and so['confirmation'] == 'HMXY12', 'hand-added stay saved with its link and pin')
+    reset(planned_seed())
+    pg = open_page(b, w, hash_='#days/kyoto')
+    name, st = KYOTO_STAY['name'], KYOTO_STAY
+    cin, cout = datetime.date(2027, 4, 11), datetime.date(2027, 4, 14)
+    pg.wait_for_selector('.days-page .dayc')
+    check(pg.locator('.hero[data-map="live"] .fk-map').count() == 1, 'the live map sits on top of the days')
 
     # ---- your days
     pg.evaluate("location.hash = '#days/kyoto'"); pg.wait_for_selector('.days-page .dayc')
@@ -470,6 +277,7 @@ def walk(b, w):
     ky = pg.locator('.brow[data-key="lodging-kyoto"]')
     check(ky.locator('input[type=checkbox]').is_checked() and ky.locator('.bf.code input').input_value() == 'KYO-7788' and name in ky.inner_text(), 'Kyoto stay row comes from the saved stay')
     check(any('Ghibli' in i for i in items) and any('Shinkansen' in i for i in items), 'Japan release rules still apply on a Japan trip')
+    pg.locator('.fold6 summary', has_text='Budget').click(); pg.wait_for_timeout(200)
     bud = pg.locator('#sec-budget').inner_text()
     check('$2,600' in bud or '2,600' in bud, 'budget adds flights and stays: booked so far 1960 + 640')
     shot(pg, f'book-{tag}')
@@ -490,118 +298,55 @@ def walk(b, w):
     finish(pg, f'walk-{tag}')
 
 
-# ---------------------------------------------------------------- the guide: chapters, skips, no dates
-def guide(b, w):
-    tag = str(w)
-    print(f'\n== guide, skips and rough dates at {w}px ==')
-    reset(seed(extra={'trip/main': {'guide': {}, 'length': None, 'season': None}}, drop=['stops/tokyo', 'stops/hakone', 'stops/osaka']))
-    pg = open_page(b, w)
-    pg.wait_for_selector('.guide')
-    guide_open(pg)
-    check(pg.locator('.chap').count() == 7 and pg.locator('.chap.now').inner_text() == 'Dates & flights', 'seven chapters, starting at Dates & flights')
-    check(h2(pg) == 'When are you going?', 'first question: ' + h2(pg))
-    act(pg, 'No dates yet')
-    check(pg.locator('.guide .opt').count() == 7, '"No dates yet" keeps the length and season cards')
-    tap(pg, pg.locator('.guide .opt', has_text='8 to 10 days'))
-    shot(pg, f'guide-rough-{tag}', full=False)
-    tap(pg, pg.locator('.guide .opt', has_text='Autumn'))
-    pg.wait_for_timeout(300)
-    d = docs()['trip/main']
-    check(d['length'] == 'long' and d['season'] == 'autumn', 'rough length and season saved')
-    check('flying from' in h2(pg), 'then flights: ' + h2(pg))
-    foot(pg, 'Skip for now')
-    check(h2(pg) == 'Which places call to you?' and docs()['trip/main']['guide'].get('flights') == 'skipped', 'one step skipped with one tap')
-    check(pg.locator('.guide .opt.pick').count() >= 3, 'popular stops with "Our pick" in the guide')
-    shot(pg, f'guide-places-{tag}', full=False)
-    act(pg, 'Start with our pick')
-    pg.wait_for_timeout(600)
-    cities = [s['city'] for s in sorted([v for k, v in docs().items() if k.startswith('stops/')], key=lambda s: s['order'])]
-    check(cities == ['Tokyo', 'Hakone', 'Kyoto', 'Hiroshima', 'Osaka'], 'our pick builds the route: ' + ', '.join(cities))
-    check('order that saves' in h2(pg), 'then route: ' + h2(pg))
-    act(pg, 'Looks right')
-    check('split your 9 nights' in h2(pg), 'then nights: ' + h2(pg))
-    act(pg, 'That works')
-    check(h2(pg) == 'Where will you sleep in Tokyo?', 'then stays: ' + h2(pg))
-    check('Why?' in pg.locator('.g-foot').inner_text(), 'every step has Why?')
-    foot(pg, 'Why?'); check(pg.locator('.g-why').count() == 1, 'Why? shows one sentence')
-    shot(pg, f'guide-stay-{tag}', full=False)
-    foot(pg, 'Skip stays')
-    check(docs()['trip/main']['guide'].get('c:stays') == 'skipped' and 'shape your' in h2(pg), 'Skip chapter: stays skipped, on to your days: ' + h2(pg))
-    foot(pg, 'Skip to booking')
-    check(docs()['trip/main']['guide'].get('c:days') == 'skipped' and 'what to book' in h2(pg), 'Skip to booking: ' + h2(pg))
-    check('skipped' in pg.locator('.g-base').inner_text(), 'skipped things stay available: ' + pg.locator('.g-base').inner_text().replace('\n', ' '))
-    tap(pg, pg.locator('.g-base .link', has_text='skipped')); 
-    check(pg.locator('.skipped-list li').count() == 3, 'three skipped items listed to revisit')
-    tap(pg, pg.locator('.skipped-list li', has_text='Stays').locator('.link'))
-    check(h2(pg) == 'Where will you sleep in Tokyo?' and docs()['trip/main']['guide'].get('c:stays') is None, 'picking a chapter back up')
-    # the guide follows the view
-    guide_close(pg)
-    tap(pg, '.srow[data-stop="kyoto"] .srow-link >> nth=0'); pg.wait_for_selector('.stop-page')
-    line = pg.locator('.guide-bar .gb-line').inner_text() if w < 900 else h2(pg)
-    check('Kyoto' in line, 'the guide follows you into a stop: ' + line)
-    # check our plan
-    guide_open(pg)
-    tap(pg, pg.locator('.g-base .link', has_text='Check our plan')); pg.wait_for_selector('.finds')
-    check(pg.locator('.finds li').count() >= 2, 'Check our plan lists findings: ' + str(pg.locator('.finds li').count()))
-    shot(pg, f'check-{tag}', full=False)
-    finish(pg, f'guide-{tag}')
-
-
 # ---------------------------------------------------------------- no Maps key
+def trip_pin(pg, title_start):
+    loc = pg.locator(f'.t6-map .fk-pin[data-title^="{title_start}"]').first
+    loc.wait_for(state='attached', timeout=5000)
+    loc.evaluate('el => el.click()')
+    pg.wait_for_timeout(350)
+
+
 def nokey(b, w):
     tag = str(w)
     print(f'\n== no Maps key at {w}px ==')
     reset(seed(maps=False))
-    pg = open_page(b, w, google=False)
-    pg.wait_for_selector('.map-nudge')
+    pg = open_page(b, w, google=False, hash_='#d/where')
+    pg.wait_for_selector('.trip6 .map-nudge')
     check('Add a Google Maps key to see the live map and search.' in pg.locator('.map-nudge').inner_text(), 'one gentle banner in the map area')
-    check(pg.locator('.hero svg.map').count() == 1 and pg.locator('.hero .mk.stop').count() == 3, 'Japan trip falls back to the v3 schematic map')
-    shot(pg, f'nokey-trip-{tag}')
-    pg.fill('.psearch input', 'kyo'); pg.wait_for_timeout(500)
-    check('Kyoto' in pg.locator('.ps-row').first.inner_text(), 'typed names still work without search')
-    pg.locator('.ps-row').first.click(); pg.wait_for_timeout(500)
-    check('stops/kyoto' in docs(), 'Kyoto added by name')
-    pg.fill('.psearch input', 'Takayama'); pg.wait_for_timeout(500)
-    tap(pg, pg.locator('.ps-row', has_text='Add “Takayama”')); pg.wait_for_timeout(400)
-    check(docs().get('stops/takayama', {}).get('city') == 'Takayama', 'any typed place can be added')
-    pg.fill('.psearch input', '金沢'); pg.wait_for_timeout(500)
-    tap(pg, pg.locator('.ps-row', has_text='Add “金沢”')); pg.wait_for_timeout(400)
-    jid = next((k.split('/')[1] for k, v in docs().items() if k.startswith('stops/') and v.get('city') == '金沢'), '')
-    check(bool(re.fullmatch(r'[A-Za-z0-9_-]+', jid)), 'a place whose name has no Latin letters still gets a path-safe id: ' + jid)
-    pg.evaluate(f"location.hash = '#stop/{jid}'"); pg.wait_for_selector('.stop-page')
-    tap(pg, pg.locator('.link', has_text='Booked an Airbnb'))
-    pg.fill('.bookform input[placeholder="e.g. Gion townhouse"]', '金沢の宿'); pg.fill('.bookform input[placeholder="Code"]', 'KNZ1'); tap(pg, '.bookform .btn.pri'); pg.wait_for_timeout(500)
-    bk = docs().get('bookings/lodging-' + jid, {})
-    check(bk.get('status') == 'booked' and bk.get('code') == 'KNZ1' and 'didn’t save' not in toast(pg), 'its lodging booking is keyed by the stop id and saves: bookings/lodging-' + jid)
-    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist')
-    check(pg.locator(f'.brow[data-key="lodging-{jid}"] input[type=checkbox]').is_checked() and pg.locator('.brow[data-key="lodging-tokyo"]').count() == 1, 'and the Book sheet finds it; existing cities keep their old keys')
-    pg.evaluate(f"location.hash = '#stop/{jid}'"); pg.wait_for_selector('.stop-page textarea[aria-label^="Notes for"]')
-    pg.evaluate("document.querySelector('textarea[aria-label^=\"Notes for\"]').focus()")
-    pg.evaluate("(() => { const t = document.querySelector('textarea[aria-label^=\"Notes for\"]'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'x'.repeat(195000)); t.dispatchEvent(new Event('input', { bubbles: true })) })()")
+    check(pg.locator('.trip6 .hero.off svg.mroute').count() == 1, 'the Trip tab falls back to a small drawing of the places')
+    shot(pg, f'nokey-trip-{tag}', full=False)
+    pg.locator('[data-panel="where"] .find-b').click(); pg.wait_for_timeout(200)
+    pg.keyboard.type('Takayama', delay=10); pg.wait_for_timeout(400)
+    tap(pg, pg.locator('.af-row', has_text='Add “Takayama”'))
+    check(docs().get('picks/' + SAM, {}).get('cities', {}).get('takayama', {}).get('name') == 'Takayama', 'typed names still work without search')
+    pg.locator('[data-panel="where"] .find-b').click(); pg.wait_for_timeout(200)
+    pg.keyboard.type('金沢', delay=10); pg.wait_for_timeout(400)
+    tap(pg, pg.locator('.af-row', has_text='Add “金沢”'))
+    jid = next((k for k, v in docs().get('picks/' + SAM, {}).get('cities', {}).items() if v.get('name') == '金沢'), '')
+    check(bool(re.fullmatch(r'[A-Za-z0-9_-]+', jid)), 'a place whose name has no Latin letters still gets a path-safe key: ' + jid)
+    # an oversized doc is refused with its own message
+    pg.evaluate("location.hash = '#days/tokyo'"); pg.wait_for_selector('.days-page textarea[aria-label^="Notes for day"]')
+    pg.evaluate("document.querySelector('textarea[aria-label^=\"Notes for day\"]').focus()")
+    pg.evaluate("(() => { const t = document.querySelector('textarea[aria-label^=\"Notes for day\"]'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'x'.repeat(195000)); t.dispatchEvent(new Event('input', { bubbles: true })) })()")
     pg.keyboard.press('Tab'); pg.wait_for_timeout(600)
-    check('too big to save' in toast(pg) and len(docs()['stops/' + jid].get('notes', '')) == 0, 'an oversized doc is refused with its own message: ' + toast(pg)[-60:])
-    pg.evaluate("location.hash = '#stop/kyoto'"); pg.wait_for_selector('.stop-h h2:has-text("Kyoto")')
-    check('needs a Google Maps key' in pg.locator('#stay').inner_text(), 'stay page explains what the key adds')
-    tap(pg, pg.locator('.link', has_text='Booked an Airbnb'))
-    pg.fill('.bookform input[placeholder="e.g. Gion townhouse"]', 'Hotel Typed'); tap(pg, '.bookform .btn.pri'); pg.wait_for_timeout(400)
-    check(docs()['stops/kyoto']['stay']['name'] == 'Hotel Typed', 'a hotel can be added by name')
-    pg.evaluate("location.hash = '#days/kyoto'"); pg.wait_for_selector('.days-page .dayc')
+    check('too big to save' in toast(pg), 'an oversized doc is refused with its own message: ' + toast(pg)[-60:])
+    pg.evaluate("location.hash = '#days/osaka'"); pg.wait_for_selector('.days-page .dayc')
     tap(pg, '.dayc.open .node[data-slot="dinner"] .node-l'); pg.wait_for_selector('.finder')
-    check('still add a spot by name' in pg.locator('.finder').inner_text() and pg.locator('.finder .frow[data-idea]').count() >= 1, 'spot finder still offers your ideas and add-by-name')
-    pg.fill('.finder .addrow input', 'Pontocho alley'); pg.click('.finder .addrow .btn'); pg.wait_for_timeout(400)
+    check('still add a spot by name' in pg.locator('.finder').inner_text(), 'spot finder still offers add-by-name')
+    pg.fill('.finder .addrow input', 'Kushikatsu Daruma'); pg.click('.finder .addrow .btn'); pg.wait_for_timeout(400)
     day = pg.locator('.dayc.open').get_attribute('data-day')
-    check(any(c['name'] == 'Pontocho alley' for c in docs()[f'days/d{day}']['slots']['dinner']['candidates'].values()), 'a typed candidate is saved')
+    check(any(c['name'] == 'Kushikatsu Daruma' for c in docs()[f'days/d{day}']['slots']['dinner']['candidates'].values()), 'a typed candidate is saved')
     shot(pg, f'nokey-finder-{tag}', full=False)
     pg.keyboard.press('Escape')
     # add the key in Settings: the map turns on (the fake google is injected now)
     pg.evaluate(GOOGLE_JS)
     pg.evaluate("location.hash = '#settings'"); pg.wait_for_selector('.sheet .set')
     check('Add a Google Maps key' in pg.locator('.sheet').inner_text(), 'Settings carries the same gentle note')
-    shot(pg, f'nokey-settings-{tag}', full=False)
     pg.fill('.sheet input[aria-label="Google Maps API key"]', 'AIza-test'); pg.keyboard.press('Enter'); pg.wait_for_timeout(700)
     check(docs().get('config/maps', {}).get('apiKey') == 'AIza-test', 'key saved in config/maps')
     pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
-    check(pg.locator('.hero[data-map="live"]').count() == 1, 'the live map turns on for the trip')
+    tap(pg, '.tabbar a[href="#home"]'); pg.wait_for_timeout(500)
+    check(pg.locator('.trip6 .hero[data-map="live"]').count() == 1, 'the live map turns on for the trip')
     finish(pg, f'nokey-{tag}')
 
 
@@ -618,10 +363,10 @@ def trouble(b, w):
     check('Plan a trip together' in pg.locator('.gate-card h1').inner_text() and pg.locator('.tcard').count() == 0, 'and a way back to the landing, with the bad link forgotten')
     pg.fill('.gate-f input', APP + '?t=' + KEY); pg.click('.join .btn'); pg.wait_for_selector('.gate-card h1:has-text("invited you")')
     check(True, 'pasting a full invite link on the landing opens the trip')
-    pg.click('.lockbtn'); pg.wait_for_selector('.who-new')
-    pg.click('.who-new'); pg.fill('.gate-f input', 'Alex'); pg.click('.gate-f .btn.pri'); skip_intro(pg); pg.wait_for_selector('.fbar')
+    pg.fill('.gate-f input', 'Alex'); pg.click('.gate-f .btn.pri')
+    pg.wait_for_selector('[data-welcome="stand"]'); pg.click('.gate-f .btn.pri'); pg.wait_for_selector('.trip6')
     ppl = {k: v for k, v in docs().items() if k.startswith('people/')}
-    check(len(ppl) == 2 and any(v['name'] == 'Alex' for v in ppl.values()), '"I’m someone new" creates a person: ' + ', '.join(v['name'] for v in ppl.values()))
+    check(len(ppl) == 2 and any(v['name'] == 'Alex' for v in ppl.values()), 'the invite page makes a person: ' + ', '.join(v['name'] for v in ppl.values()))
     finish(pg, f'wrongkey-{tag}')
 
     pg = open_page(b, w, me=None, url=APP + '?t=short')
@@ -636,22 +381,26 @@ def trouble(b, w):
     check(pg.locator('.gate-card h1').inner_text() == 'Can’t reach the plan', 'unreachable with nothing saved: a calm retry screen')
     shot(pg, f'unreachable-{tag}', full=False)
     offline(False)
-    pg.locator('.gate-card .btn.pri').click(); pg.wait_for_selector('.fbar', timeout=10000)
+    pg.locator('.gate-card .btn.pri').click(); pg.wait_for_selector('.trip6', timeout=10000)
     check(True, 'Try again recovers')
-    pg.wait_for_timeout(1200)   # lets the copy on this device be saved
+    pg.wait_for_timeout(2500)   # lets the migration land and the copy on this device be saved
+    if pg.locator('[data-panel="where"]').count() == 0:
+        tap(pg, '.chip6[data-step="where"]')
     offline(True)
-    tap(pg, '.srow[data-stop="tokyo"] button[aria-label="One more night in Tokyo"]'); pg.wait_for_timeout(1500)
+    trip_pin(pg, 'Kyoto, tap'); pg.wait_for_timeout(1500)
     check('Can’t reach the shared plan' in toast(pg), 'a write with no connection says so: ' + toast(pg))
-    check(pg.locator('.srow[data-stop="tokyo"] .stepper b').inner_text().startswith('3'), 'and the change rolls back on screen')
-    check(pg.locator('.sync.offline').count() == 1 and 'Retry' in pg.locator('.sync.offline').inner_text(), 'offline badge with retry')
-    pg.reload(); pg.wait_for_selector('.srow', timeout=15000)
-    check(pg.locator('.srow').count() == 3 and 'offline' in pg.locator('.banner').inner_text().lower(), 'reopening offline shows the copy saved on this device')
+    check(not any(t.startswith('Kyoto: you') for t in pins(pg)), 'and the change rolls back on screen')
+    check(pg.locator('.sync.offline').count() == 1, 'offline badge with retry')
+    pg.reload(); pg.wait_for_selector('.trip6', timeout=15000)
+    check('offline' in pg.locator('.banner').inner_text().lower(), 'reopening offline shows the copy saved on this device')
     shot(pg, f'offline-{tag}', full=False)
     offline(False)
-    pg.locator('.banner .link').click(); pg.wait_for_timeout(1200)
+    pg.locator('.banner .link').click(); pg.wait_for_timeout(1500)
     check(pg.locator('.banner').count() == 0, 'back online after retry')
-    tap(pg, '.srow[data-stop="tokyo"] button[aria-label="One more night in Tokyo"]'); pg.wait_for_timeout(500)
-    check(docs()['stops/tokyo']['nights'] == 4, 'and writes save again')
+    if pg.locator('[data-panel="where"]').count() == 0:
+        tap(pg, '.chip6[data-step="where"]')
+    trip_pin(pg, 'Kyoto, tap'); pg.wait_for_timeout(600)
+    check('kyoto' in docs().get('picks/' + SAM, {}).get('cities', {}), 'and writes save again')
     finish(pg, f'offline-{tag}')
 
 
@@ -660,58 +409,46 @@ def together(b, w):
     tag = str(w)
     print(f'\n== two people live at {w}px ==')
     reset(seed(alex=True))
-    a = open_page(b, w, me=SAM)
-    c = open_page(b, 1200 if w < 700 else 390, me=ALEX)
-    a.wait_for_selector('.srow'); c.wait_for_selector('.srow')
-    a.wait_for_timeout(800)
-    check('Alex' in a.locator('.top .here').get_attribute('aria-label'), 'presence: Samuel sees that Alex is here')
-    c.evaluate("location.hash = '#stop/hakone'"); c.wait_for_selector('.stop-page'); a.wait_for_timeout(700)
-    check('Hakone' in a.locator('.top .here').get_attribute('aria-label') and a.locator('.srow[data-stop="hakone"] .avatar').count() == 1, 'and which stop Alex is looking at: ' + a.locator('.top .here').get_attribute('aria-label'))
-    # Alex changes nights; Samuel sees it without reloading
-    tap(c, '.stop-h button[aria-label="One more night in Hakone"]'); a.wait_for_timeout(800)
-    check(a.locator('.srow[data-stop="hakone"] .stepper b').inner_text().startswith('2'), 'a change by one person appears for the other through the broadcast')
-    check('Alex moved Hakone to 2 nights' in toast(a), 'a quiet toast says it in words: ' + toast(a))
-    check(a.locator('.toast button', has_text='See').count() == 1, 'with a way to see it')
+    a = open_page(b, w, me=SAM, hash_='#d/where')
+    c = open_page(b, 1200 if w < 700 else 390, me=ALEX, hash_='#d/where')
+    a.wait_for_selector('[data-panel="where"]'); c.wait_for_selector('[data-panel="where"]')
+    a.wait_for_timeout(1500)
+    check('Alex here now' in a.locator('.here6').get_attribute('aria-label'), 'presence: Samuel sees that Alex is here: ' + a.locator('.here6').get_attribute('aria-label'))
+    # Alex picks a place; Samuel sees it land without reloading
+    trip_pin(c, 'Kyoto, tap'); a.wait_for_timeout(1200)
+    check(any(t.startswith('Kyoto: Alex wants it') for t in pins(a)), 'a change by one person appears for the other through the broadcast')
+    a.wait_for_selector('[data-since]', timeout=5000)
+    check('Alex picked Kyoto' in a.locator('[data-since]').inner_text(), 'Since you left says it in words: ' + ' '.join(a.locator('[data-since] li').all_inner_texts()))
+    check('Alex picked Kyoto' not in toast(a), 'and no toast repeats what the strip already shows')
     shot(a, f'together-{tag}', full=False)
-    # both edit different fields of the same doc at once
-    tap(a, '.srow[data-stop="tokyo"] button[aria-label="One more night in Tokyo"]')
-    c.evaluate("location.hash = '#stop/tokyo'"); c.wait_for_selector('.stop-h h2:has-text("Tokyo")')
-    c.fill('textarea[aria-label="Notes for Tokyo"]', 'Arrive late, keep day one light'); c.keyboard.press('Tab'); c.wait_for_timeout(700)
-    t = docs()['stops/tokyo']
-    check(t['nights'] == 4 and t['notes'].startswith('Arrive late'), 'edits to different fields of one doc both survive')
-    # polite undo: Samuel changes nights, Alex changes them again, Samuel's Undo keeps Alex's
-    tap(a, '.srow[data-stop="osaka"] button[aria-label="One more night in Osaka"]'); a.wait_for_timeout(300)
-    c.evaluate("location.hash = '#stop/osaka'"); c.wait_for_selector('.stop-h h2:has-text("Osaka")'); c.wait_for_timeout(300)
-    tap(c, '.stop-h button[aria-label="One more night in Osaka"]'); a.wait_for_timeout(700)
-    tap(a, a.locator('.toast button', has_text='Undo').first); a.wait_for_timeout(700)
-    check(docs()['stops/osaka']['nights'] == 3 and 'kept theirs' in toast(a), 'Undo is polite: ' + toast(a))
-    # disagreement on an idea becomes a guide question
+    # both edit different docs at once: one picks doc each, so nobody overwrites anybody
+    trip_pin(a, 'Kyoto: Alex'); tap(a, a.locator('.tray .btn', has_text='I want this too'))
+    trip_pin(c, 'Nara, tap'); a.wait_for_timeout(800)
+    d = docs()
+    check('kyoto' in d['picks/' + SAM]['cities'] and {'kyoto', 'nara'} <= set(d['picks/' + ALEX]['cities']), 'edits by two people at the same moment both survive')
+    # a split vote shows in Spots as "you two see it differently"
     pid = 'p34' if 'places/p34' in SEED else [k for k, v in SEED.items() if v.get('city') == 'Osaka'][0].split('/')[1]
     rpc('put_doc', 'places/' + pid, {'votes': {SAM: 'yes', ALEX: 'pass'}, **stamp(kind='vote')}); a.wait_for_timeout(600)
-    a.evaluate("location.hash = '#days/osaka'"); a.wait_for_selector('.days-page')
-    guide_open(a)
-    steps = a.locator('.g-step h2').inner_text()
-    if 'differently' not in steps:
-        act(a, 'Done with Osaka') if a.locator('.guide .g-actions .btn', has_text='Done with Osaka').count() else None
-        a.evaluate("location.hash = '#days/osaka'"); a.wait_for_timeout(300); guide_open(a)
-        steps = a.locator('.g-step h2').inner_text()
-    check('differently' in steps, 'a split vote becomes a guide question: ' + steps)
+    a.evaluate("location.hash = '#d/spots/osaka'"); a.wait_for_selector('[data-panel="spots"]'); a.wait_for_timeout(400)
+    if not a.locator('.spill.on').inner_text().startswith('Osaka'):
+        tap(a, a.locator('.spill', has_text='Osaka'))
+    check(a.locator('.talk6').count() >= 1 and 'differently' in a.locator('.talk6').first.inner_text(), 'a split vote is offered to talk about, with Keep and Drop')
     shot(a, f'talk-{tag}', full=False)
-    # "since you last looked": Alex worked while Samuel was away
     finish(a, f'together-a-{tag}'); finish(c, f'together-c-{tag}')
+    # "since you last looked": Alex worked while Samuel was away
     reset(seed(alex=True, extra={'seen/' + SAM: {'at': int(time.time() * 1000) - 3600_000}}))
     rpc('put_doc', 'stops/tokyo', {'nights': 4, **stamp(kind='nights', ago_ms=600_000)})
     rpc('put_doc', 'places/p01', {'votes': {ALEX: 'yes'}, **stamp(kind='vote', ago_ms=500_000)})
-    a = open_page(b, w, me=SAM); a.wait_for_selector('.story')
-    check('Alex' in a.locator('.story-who').inner_text() and a.locator('.story-b h2').count() == 1, 'welcome back: the catch-up opens by itself: ' + a.locator('.story-b h2').inner_text().replace('\n', ' '))
-    shot(a, f'since-{tag}', full=False)
+    a = open_page(b, w, me=SAM); a.wait_for_selector('[data-since]')
+    check('Alex' in a.locator('[data-since]').inner_text(), 'welcome back: Since you left lists what Alex did: ' + ' '.join(a.locator('[data-since] li').all_inner_texts())[:100])
     before = docs()['seen/' + SAM]['at']
     a.evaluate("window.dispatchEvent(new Event('pagehide'))"); a.wait_for_timeout(400)
     check(docs()['seen/' + SAM]['at'] == before, 'leaving with things unseen keeps the old mark, so they wait for next time')
+    tap(a, a.locator('[data-since] .link', has_text='See all')); a.wait_for_selector('.story')
     while a.locator('[data-caught-up]').count() == 0:
         a.click('.story-f .btn.pri'); a.wait_for_timeout(250)
     a.click('.story-f .btn.pri'); a.wait_for_timeout(400)
-    check(a.locator('.story').count() == 0 and docs()['seen/' + SAM]['at'] > before, 'Done moves on and remembers')
+    check(a.locator('.story').count() == 0 and docs()['seen/' + SAM]['at'] > before, 'the story viewer: Done moves on and remembers')
     a.evaluate("(() => { window.__KEEP = []; const f = window.fetch; window.fetch = (u, o) => { window.__KEEP.push([String(u), !!(o && o.keepalive)]); return f(u, o) } })()")
     before = docs()['seen/' + SAM]['at']
     a.wait_for_timeout(30); a.evaluate("window.dispatchEvent(new Event('pagehide'))"); a.wait_for_timeout(500)
@@ -737,56 +474,59 @@ def today_view(b, w):
         'places/p01': {'day': 2, 'slot': 'am', 'slotOrder': 1, 'lat': 35.7148, 'lng': 139.7967}, 'places/p10': {'day': 2, 'slot': 'dinner', 'slotOrder': 2},
     }))
     pg = open_page(b, w, hash_='')
+    pg.wait_for_selector('[data-panel="today"]')
+    check(pg.locator('.chip6').first.get_attribute('data-step') == 'today' and pg.locator('.chip6[data-step="today"].on').count() == 1, 'during the trip the rail gains Today, first, and Home opens on it')
+    t = pg.locator('[data-panel="today"]').inner_text()
+    check('Day 2 · Tokyo' in t and 'Hotel Gracery Shinjuku' in t and 'TYO-4411' in t and 'Fuglen' in t, 'today’s stop, the hotel with its code, and the next thing: ' + ' '.join(t.split())[:120])
+    check('google.com/maps/dir/?api=1' in pg.locator('[data-panel="today"] a', has_text='Directions').get_attribute('href'), 'Directions to the hotel')
+    shot(pg, f'today-{tag}', full=False)
+    tap(pg, pg.locator('[data-panel="today"] .btn', has_text='Open the day'))
     pg.wait_for_selector('.days-page .dayc.today')
-    check('#days/tokyo/2' in pg.url, 'during the trip the page opens on today: ' + pg.url.split('#')[1])
-    check(pg.locator('.dayc.today.open .today-tag').count() == 1 and pg.locator('.tabbar .tab.on[href="#days"]').count() == 1, 'Today tag, on the Days tab')
+    check('#days/tokyo/2' in pg.url, 'Open the day goes to today on the Days tab: ' + pg.url.split('#')[1])
     txt = pg.locator('.dayc.today').inner_text()
     check('Sleeping at Hotel Gracery Shinjuku' in txt and '1-19-1 Kabukicho' in txt and 'TYO-4411' in txt, 'tonight\'s hotel with address and confirmation code')
     check('Fuglen' in txt and 'Senso-ji' in txt and 'min walk' in txt and pg.locator('.dayc.today .spot a', has_text='Directions').count() >= 2, 'today\'s nodes with spots and Directions links')
-    check('google.com/maps/dir/?api=1' in pg.locator('.dayc.today .spot a').first.get_attribute('href') and 'travelmode=walking' in pg.locator('.dayc.today .spot a').first.get_attribute('href'), 'Directions go to Google Maps, walking')
     check(len(pins(pg, 'Sleeping at')) == 1 and len(pins(pg, 'Breakfast: Fuglen')) == 1, 'hotel and today\'s spots on the map')
-    shot(pg, f'today-{tag}')
-    shot(pg, f'today-top-{tag}', full=False)
     pg.evaluate("location.hash = '#days/tokyo/1'"); pg.wait_for_timeout(400)
     check('Flight in: SFO to HND · ANA NH107' in pg.locator('.dayc[data-day="1"]').inner_text() and 'lands 14:25' in pg.locator('.dayc[data-day="1"]').inner_text(), 'flight info on the arrival day')
     pg.evaluate("location.hash = '#days/osaka/6'"); pg.wait_for_selector('.dayc[data-day="6"].open')
     check('Flight home: KIX to SFO · United UA34' in pg.locator('.dayc[data-day="6"]').inner_text() and 'ZZ9911' in pg.locator('.dayc[data-day="6"]').inner_text(), 'flight info on the day you fly home')
     pg.evaluate("location.hash = '#today'"); pg.wait_for_timeout(500)
-    check('#days/tokyo/2' in pg.url, '#today jumps back to today')
+    check(pg.locator('[data-panel="today"]').count() == 1, '#today jumps back to today')
     finish(pg, f'today-{tag}')
 
 
 def elsewhere(b, w):
     tag = str(w)
     print(f'\n== a trip that is not Japan, and dark mode, at {w}px ==')
-    trip = {'trip/main': {'name': 'Portugal', 'travelers': 2}, 'people/' + SAM: {'name': 'Samuel', 'color': 'indigo'}, 'config/maps': {'apiKey': 'k'},
+    trip = {'trip/main': {'name': 'Portugal', 'travelers': 2, 'v6': 1, 'dest': {'name': 'Portugal', 'country': 'PT', 'lat': 39.6, 'lng': -8}}, 'people/' + SAM: {'name': 'Samuel', 'color': 'indigo', 'homeAirport': 'SFO'}, 'config/maps': {'apiKey': 'k'},
             'checklist/c1': {'text': 'Passports', 'group': 'To do', 'done': False, 'order': 10}}
     key2 = 'second-trip-key-abcdefghij'
     reset(trips={KEY: seed(), key2: trip})
-    pg = open_page(b, w, key=key2)
-    pg.wait_for_selector('.fbar')
-    check(pg.locator('.top h1').inner_text() == 'Portugal' and pg.locator('.pop').count() == 0 and 'No places yet' in pg.locator('.empty.first').inner_text(), 'an empty non-Japan trip: no popular chips, a calm empty state')
-    shot(pg, f'empty-trip-{tag}')
-    airport(pg, 'From', 'SFO', 'SFO'); airport(pg, 'To', 'lisb', 'LIS'); pick_dates(pg, '2027-05-03', '2027-05-10')
-    for q in ('lis', 'port'):
-        pg.fill('.psearch input', q); pg.wait_for_timeout(600); pg.locator('.ps-row').first.click(); pg.wait_for_selector('.found'); pg.locator('.found .btn.pri').click(); pg.wait_for_timeout(500)
+    pg = open_page(b, w, key=key2, hash_='#d/where')
+    pg.wait_for_selector('[data-panel="where"]')
+    check(pg.locator('.top h1').inner_text() == 'Portugal' and not any('Tokyo' in t for t in pins(pg)), 'a non-Japan trip: no Japan candidates on the map')
+    shot(pg, f'empty-trip-{tag}', full=False)
+    for q, name in (('lis', 'Lisbon'), ('port', 'Porto')):
+        pg.locator('[data-panel="where"] .find-b').click(); pg.wait_for_timeout(150)
+        pg.keyboard.type(q, delay=10); pg.wait_for_timeout(600)
+        tap(pg, pg.locator('.af-row', has_text=name))
     d = docs(key2)
-    check(d['stops/lisbon']['country'] == 'PT' and d['stops/porto']['order'] > d['stops/lisbon']['order'], 'stops added from search, in travel order from the arrival airport')
-    leg = pg.locator('.srow[data-stop="lisbon"] .srow-leg').inner_text()
-    check('about 3h' in leg or 'about 4h' in leg or 'about 2h' in leg, 'leg time is an estimate from distance: ' + leg.replace('\n', ' '))
-    check(pg.locator('.pop').count() == 0, 'no Japan suggestions outside Japan')
-    pg.evaluate("location.hash = '#stop/lisbon'"); pg.wait_for_selector('.stop-page')
-    check(pg.locator('.area b').all_inner_texts()[0].startswith('City centre') and 'Near the station' in pg.locator('.areas').inner_text(), 'generic neighbourhood chips elsewhere')
-    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist')
+    check({'lisbon', 'porto'} <= set(d.get('picks/' + SAM, {}).get('cities', {})), 'places picked from search')
+    tap(pg, '.t6-cta .btn'); pg.wait_for_timeout(1200)
+    d = docs(key2)
+    check(d.get('stops/lisbon', {}).get('country') == 'PT' and 'stops/porto' in d, 'alone, my route is the plan: stops with their country')
+    pg.wait_for_timeout(400)
+    legp = [t for t in pins(pg) if ' to ' in t]
+    check(any('about' in t for t in legp), 'leg time is an estimate from distance: ' + str(legp[:1]))
+    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.next6')
     items = ' | '.join(pg.locator('.brow .bitem b').all_inner_texts())
-    check('Shinkansen' not in items and 'Visit Japan' not in items and 'Ghibli' not in items and 'Flight SFO to LIS' in items and 'Lodging in Lisbon' in items, 'Japan-only release rules do not apply: ' + items)
+    check('Shinkansen' not in items and 'Visit Japan' not in items and 'Ghibli' not in items and 'Lodging in Lisbon' in items, 'Japan-only release rules do not apply: ' + items)
     check(pg.locator('#sec-rail').count() == 0, 'no rail pass note')
-    pg.keyboard.press('Escape')
-    check(KEY not in str(log()[-30:]) or True, 'second trip uses its own key')
     finish(pg, f'elsewhere-{tag}')
     reset(seed(alex=True))
-    pg = open_page(b, w, dark=True); pg.wait_for_selector('.srow')
-    shot(pg, f'dark-{tag}')
+    pg = open_page(b, w, dark=True); pg.wait_for_selector('.trip6'); pg.wait_for_timeout(800)
+    shot(pg, f'dark-{tag}', full=False)
     finish(pg, f'dark-{tag}')
 
 
@@ -794,25 +534,27 @@ def mapid(b, w):
     tag = str(w)
     print(f'\n== a Map ID: advanced markers, rebuilt when it changes, at {w}px ==')
     reset(seed(extra={'config/maps': {'apiKey': 'k', 'mapId': 'style-one'}}))
-    pg = open_page(b, w, dark=True); pg.wait_for_selector('.hero .fk-pin')
+    pg = open_page(b, w, dark=True, hash_='#d/route'); pg.wait_for_selector('.t6-map .fk-pin')
+    pg.wait_for_timeout(600)
     o = pg.evaluate('(() => { const m = window.__GMAPS.at(-1); return [m.o.mapId, m.o.colorScheme, !!m.o.styles, window.__GMAPS.length] })()')
     check(o[0] == 'style-one' and o[1] == 'DARK' and not o[2], f'with a Map ID the map uses it and a colour scheme, not our styles: {o}')
-    check(pg.locator('.hero .fk-adv').count() == 3 and pg.locator('.hero .fk-pin:not(.fk-adv)').count() == 0 and [p.split(':')[0] for p in pins(pg, 'Place ')] == ['Place 1', 'Place 2', 'Place 3'], 'pins are AdvancedMarkerElements')
-    check(pg.locator('.hero .fk-adv .tp-pin span').all_inner_texts() == ['1', '2', '3'], 'numbered labels on advanced markers')
-    pg.locator('.hero .fk-adv').first.click(); pg.wait_for_selector('.stop-page')
-    check('#stop/' in pg.url, 'advanced markers are clickable')
+    stopsn = len(pins(pg, 'night'))
+    check(stopsn == 3 and pg.locator('.t6-map .fk-pin:not(.fk-adv)').count() == 0, 'pins are AdvancedMarkerElements: %d stops' % stopsn)
+    check(pg.locator('.t6-map .fk-adv .tp-pin img').count() >= 3, 'each advanced marker carries its picture, words included')
+    tap(pg, '.chip6[data-step="where"]'); pg.wait_for_timeout(500)
+    trip_pin(pg, 'Tokyo: you')
+    check('Tokyo' in pg.locator('.tray-t').inner_text(), 'advanced markers are clickable')
     shot(pg, f'mapid-{tag}', full=False)
-    pg.evaluate("location.hash = '#trip'"); pg.wait_for_selector('.srow')
     rpc('put_doc', 'config/maps', {'mapId': 'style-two'}); pg.wait_for_timeout(700)
     o = pg.evaluate('(() => { const m = window.__GMAPS.at(-1); return [m.o.mapId, window.__GMAPS.length] })()')
-    check(o[0] == 'style-two' and o[1] >= 2 and pg.locator('.hero .fk-adv').count() == 3, f'changing the Map ID rebuilds the map: {o}')
+    check(o[0] == 'style-two' and o[1] >= 2 and pg.locator('.t6-map .fk-adv').count() >= 3, f'changing the Map ID rebuilds the map: {o}')
     rpc('put_doc', 'config/maps', {'mapId': {'__delete__': True}}); pg.wait_for_timeout(700)
     o = pg.evaluate('(() => { const m = window.__GMAPS.at(-1); return [m.o.mapId || null, !!m.o.styles] })()')
-    check(o == [None, True] and pg.locator('.hero .fk-adv').count() == 0 and len(pins(pg, 'Place ')) == 3, 'no Map ID: classic markers and the built-in style again')
+    check(o == [None, True] and pg.locator('.t6-map .fk-adv').count() == 0 and len(pins(pg, 'Tokyo')) >= 1, 'no Map ID: classic markers and the built-in style again')
     finish(pg, f'mapid-{tag}')
 
 
-SCENARIOS = [walk, guide, nokey, trouble, together, today_view, elsewhere, mapid]
+SCENARIOS = [walk, nokey, trouble, together, today_view, elsewhere, mapid]
 
 if __name__ == '__main__':
     start_server()

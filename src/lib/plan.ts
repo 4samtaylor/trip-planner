@@ -75,7 +75,8 @@ export function remap(prev: Stop[], next: Stop[], places: Place[], days: Day[]) 
 export type DraftItem = { key: string; placeId?: string; newIdea?: { name: string; type: string; note: string }; name: string; day: number; slot: Slot; why?: string }
 const wants = (p: Place) => p.status !== 'Skip' && (['both', 'one'].includes(consensus(p)) || mustBy(p).length > 0 || p.status === 'Must-do' || p.status === 'Booked')
 
-export function draftDays(stop: Stop, dayNs: number[], places: Place[], weekdayOf: (n: number) => number | null, isLastStop: boolean): DraftItem[] {
+/* `perDay` is the pace: how many things a day at most (relaxed 1, balanced 2, packed 3). Fewer rather than more. */
+export function draftDays(stop: Stop, dayNs: number[], places: Place[], weekdayOf: (n: number) => number | null, isLastStop: boolean, perDay = 99): DraftItem[] {
   if (!dayNs.length) return []
   const mine = places.filter(p => p.status !== 'Skip' && (lc(p.city) === lc(stop.city) || (stop.sideTrips || []).some(t => lc(t) === lc(p.city))))
   const used = new Map<string, number>() // "day:slot" -> count
@@ -97,15 +98,15 @@ export function draftDays(stop: Stop, dayNs: number[], places: Place[], weekdayO
     return true
   }
   const alts: Record<Slot, Slot[]> = { bfast: ['bfast', 'lunch'], am: ['am', 'pm'], lunch: ['lunch', 'dinner'], pm: ['pm', 'am'], dinner: ['dinner', 'lunch'], eve: ['eve'] }
+  const load = (d: number) => SLOTS.reduce((n, x) => n + (used.get(key(d, x.id)) || 0), 0)
   const place = (p: Place, onlyDay?: number): number | null => {
     const want = PLACE_SLOT[p.id] || slotForType(p.type)
     const only = ONLY_SLOT[p.id]?.slots
     const slots = alts[want].filter(s => !only || only.includes(s))
     for (const s of slots) {
       const cands = (onlyDay ? [onlyDay] : dayNs).filter(d => usable(d, s) && !used.get(key(d, s)) && !closedOn(p.id, weekdayOf(d))?.sure
-        && !((s === 'am' || s === 'pm') && (sights.get(d) || 0) >= 2) && !(BIG_TYPES.includes(p.type) && (big.get(d) || 0) >= 1))
+        && !((s === 'am' || s === 'pm') && (sights.get(d) || 0) >= 2) && !(BIG_TYPES.includes(p.type) && (big.get(d) || 0) >= 1) && load(d) < perDay)
       if (!cands.length) continue
-      const load = (d: number) => SLOTS.reduce((n, x) => n + (used.get(key(d, x.id)) || 0), 0)
       const d = cands.sort((x, y) => load(x) - load(y) || x - y)[0]
       take(d, s, p)
       out.push({ key: p.id, placeId: p.id, name: p.name, day: d, slot: s, why: closedOn(p.id, weekdayOf(d)) ? 'Check opening days' : undefined })

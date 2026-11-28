@@ -5,7 +5,7 @@ export type Airport = { code: string; name: string; city: string; country: strin
 type Raw = { countries: Record<string, string>; airports: [string, string, string, string, number, number, number][] }
 
 /* Big hubs come first when you type a country or a city with several airports. */
-const HUBS = 'HND NRT KIX ITM NGO FUK CTS OKA ICN GMP PUS TPE HKG BKK DMK SIN KUL CGK DPS MNL SGN HAN PEK PKX PVG CAN DEL BOM DXB DOH IST LHR LGW CDG ORY AMS FRA MUC ZRH MAD BCN FCO MXP LIS DUB CPH ARN OSL HEL VIE ATH JFK EWR LGA BOS IAD DCA ATL MIA MCO ORD DFW IAH DEN PHX LAS LAX SFO SJC OAK SEA PDX SAN HNL YVR YYZ YUL MEX CUN GRU EZE SCL LIM BOG SYD MEL BNE AKL JNB CPT CAI'.split(' ')
+export const HUBS = 'HND NRT KIX ITM NGO FUK CTS OKA ICN GMP PUS TPE HKG BKK DMK SIN KUL CGK DPS MNL SGN HAN PEK PKX PVG CAN DEL BOM DXB DOH IST LHR LGW CDG ORY AMS FRA MUC ZRH MAD BCN FCO MXP LIS DUB CPH ARN OSL HEL VIE ATH JFK EWR LGA BOS IAD DCA ATL MIA MCO ORD DFW IAH DEN PHX LAS LAX SFO SJC OAK SEA PDX SAN HNL YVR YYZ YUL MEX CUN GRU EZE SCL LIM BOG SYD MEL BNE AKL JNB CPT CAI'.split(' ')
 const hubRank = (c: string) => { const i = HUBS.indexOf(c); return i < 0 ? 0 : 20 - Math.min(i, 150) / 10 }
 
 let cache: Promise<Airport[]> | null = null

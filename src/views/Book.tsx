@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { X } from 'lucide-react'
+import { ChevronDown, ExternalLink, X } from 'lucide-react'
 import { useStore } from '../store'
 import { balance, money, money2 } from '../lib/logic'
 import { CATS } from '../lib/rules'
@@ -27,7 +27,7 @@ function Row({ r }: { r: BookRow }) {
       <b>{s.isNew(b, 'wallet') && <i className="newdot" />}{r.item}</b>
       {r.note && <span className="bnote">{r.note}</span>}
       {r.hint && !r.booked && <span className="bnote hint-act">{r.hint}</span>}
-      {stop && <a className="bnote blink" href={'#stop/' + stop.id} onClick={e => { e.preventDefault(); s.go({ name: 'stop', id: stop.id }) }}>{stayName(stop) ? 'Open the stay' : 'Find a hotel'}</a>}
+      {stop && <a className="bnote blink" href={'#d/stays/' + stop.id} onClick={e => { e.preventDefault(); s.setStep('stays', stop.id) }}>{stayName(stop) ? 'Open the stay' : 'Find a place to stay'}</a>}
       {r.place && <button type="button" className="link bnote blink" onClick={() => s.followTarget('place:' + r.place!.id)}>See the spot</button>}
       {r.flight && <button type="button" className="link bnote blink" onClick={() => { s.closeSheet(); s.setFlightForm({ flight: r.flight }) }}>Flight details</button>}
     </div>
@@ -62,7 +62,7 @@ function Timeline() {
   const ids = [...s.people, ''].filter((id, i, a) => a.indexOf(id) === i)
   return <section className="panel" id="sec-bookings">
     <Head title="To book" sub={s.datesOk ? 'Sorted by what’s due first. Flights and stays you save show up here on their own.' : 'Set your trip dates and every deadline fills in.'}
-      right={!s.datesOk ? <button type="button" className="btn pri" onClick={() => { s.go({ name: 'trip' }); s.setBarAsk('dates') }}>Choose dates</button> : undefined} />
+      right={!s.datesOk ? <button type="button" className="btn pri" onClick={() => s.setStep('when')}>Choose dates</button> : undefined} />
     <div className="split" aria-label="Who is booking what">
       <span className="split-l">Left to book</span>
       {ids.map(id => <span key={id || 'none'} className={'split-i' + (!id && counts[''] ? ' warn' : '')}><Avatar id={id || null} /> {id ? s.who(id) : 'Nobody'} <b>{counts[id] || 0}</b></span>)}
@@ -210,24 +210,47 @@ function Passes() {
   </section>
 }
 
-const SECTIONS = [['sec-booked', 'Booked'], ['sec-bookings', 'To book'], ['sec-budget', 'Budget'], ['sec-costs', 'Shared costs']]
+/* The one thing to book next, with who has it. Then two open lists and two folded rows. */
+function NextUp() {
+  const s = useStore()
+  const todo = s.bookRows.filter(r => !r.booked).slice().sort((a, b) => (a.days ?? 9999) - (b.days ?? 9999))
+  const r = todo[0]
+  const done = s.bookRows.filter(x => x.booked).length
+  if (!s.bookRows.length) return <section className="panel next6"><p className="t6-k">Next to book</p><p className="g-sub">Nothing to book yet. Lock in a route and stays, and they line up here.</p></section>
+  if (!r) return <section className="panel next6"><p className="t6-k">Next to book · {done} of {s.bookRows.length} done</p><p className="next6-ok"><b>Everything is booked.</b> Codes are below, tap to copy.</p></section>
+  const stop = r.stop ? s.stops.find(x => x.id === r.stop || x.city === r.stop) : undefined
+  const link = r.flight ? '' : stop ? 'https://www.booking.com/searchresults.html?ss=' + encodeURIComponent((stayName(stop) || stop.city) + ', ' + stop.city) : r.place?.url && /^https:\/\//.test(r.place.url) ? r.place.url : ''
+  const book = () => { if (r.leg) { s.setFlightForm({ leg: r.leg }); return } s.markBooked(r.key, r.place, true, r.item) }
+  return <section className="panel next6" data-next6={r.key}>
+    <p className="t6-k">Next to book · {done} of {s.bookRows.length} done</p>
+    <div className={'next6-c ' + r.tone}>
+      <b>{stop && stayName(stop) ? stop.city + ' · ' + stayName(stop) : r.item}</b>
+      <span>{[r.dateLabel, r.cost ? 'About ' + money(r.cost) : '', r.countdown].filter(Boolean).join(' · ') || r.note || 'No deadline'}</span>
+      <span className="muted">{r.owner ? s.who(r.owner) + (r.owner === s.uid ? ' have it' : ' has it') : 'Nobody has it yet'}</span>
+      <div className="g-actions">
+        {link && <a className="btn" href={link} target="_blank" rel="noopener noreferrer">Book<ExternalLink size={13} aria-hidden /></a>}
+        {!r.owner && <button type="button" className="btn" disabled={!s.canEdit} onClick={() => { if (s.guard() && s.uid) { void s.setBooking(r.key, { owner: s.uid }, 'owner'); s.celebrate('lock', 'It’s yours') } }}>I’ll book it</button>}
+        <button type="button" className="btn pri" disabled={!s.canEdit} onClick={book}>Booked</button>
+      </div>
+    </div>
+  </section>
+}
+function Folded({ title, n, children, open }: { title: string; n?: number; children: React.ReactNode; open?: boolean }) {
+  return <details className="fold6" open={open}><summary><b>{title}</b>{n != null && <span>{n}</span>}<ChevronDown size={16} aria-hidden /></summary>{children}</details>
+}
 
 export default function Book() {
   const s = useStore()
-  const jump = (id: string) => { try { document.getElementById(id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }) } catch { /* fine */ } }
-  const has = (id: string) => id !== 'sec-booked' || s.bookRows.some(r => r.booked)
-  return <section className="book wallet" aria-label="Wallet">
-    <div className="page-h"><h2>Wallet</h2><p>What to book, what’s booked, and what it all costs.</p></div>
-    <nav className="chips scroll jump" aria-label="Jump to section">
-      {SECTIONS.filter(([id]) => has(id)).map(([id, label]) => <button key={id} type="button" className="chip" onClick={() => jump(id)}>{label}</button>)}
-    </nav>
-    <Passes />
-    <Timeline />
-    <Budget />
-    <Costs />
-    {s.japan && <section className="panel note" id="sec-rail">
-      <Head title="Rail pass or single tickets?" />
+  const todo = s.bookRows.filter(r => !r.booked).length, booked = s.bookRows.filter(r => r.booked).length
+  return <section className="book wallet w6" aria-label="Wallet">
+    <div className="page-h"><h2>Wallet</h2></div>
+    <NextUp />
+    <Folded title="To book" n={todo} open><Timeline /></Folded>
+    <Folded title="Booked" n={booked} open={booked > 0}><Passes /></Folded>
+    <Folded title="Budget"><Budget /></Folded>
+    <Folded title="Shared costs"><Costs /></Folded>
+    {s.japan && <Folded title="Rail pass or single tickets?"><section className="panel note" id="sec-rail">
       <p>A 7-day JR Pass (¥50,000) costs more than single tickets for Tokyo → Kyoto → Hiroshima → Osaka (~¥36–38k). Consider single tickets, or the Kansai-Hiroshima Area Pass (5 days, ¥17,000) for the western leg. Check <a href="https://japanrailpass.net" target="_blank" rel="noopener noreferrer">japanrailpass.net</a>.</p>
-    </section>}
+    </section></Folded>}
   </section>
 }

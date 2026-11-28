@@ -167,6 +167,15 @@
       }
       svg.innerHTML = ''; pins.innerHTML = ''
       for (const it of this.items) {
+        if (it instanceof Circle) {
+          const c = this.project(lit(it.o.center)), mpp = 40075016 * Math.cos(lit(it.o.center).lat * Math.PI / 180) / (TILE * 2 ** this.zoom)
+          const el = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+          el.setAttribute('cx', c.x.toFixed(1)); el.setAttribute('cy', c.y.toFixed(1)); el.setAttribute('r', Math.max(3, it.o.radius / mpp).toFixed(1))
+          el.setAttribute('fill', it.o.fillColor || '#000'); el.setAttribute('fill-opacity', it.o.fillOpacity ?? 0.1); el.setAttribute('stroke', it.o.strokeColor || '#000'); el.setAttribute('stroke-width', it.o.strokeWeight || 1)
+          el.setAttribute('class', 'fk-circle')
+          svg.appendChild(el)
+          continue
+        }
         if (it instanceof Polyline) {
           const pts = (it.o.path || []).map(p => this.project(lit(p)))
           if (pts.length < 2) continue
@@ -211,6 +220,7 @@
   }
   class Marker extends Overlay { }
   class Polyline extends Overlay { }
+  class Circle extends Overlay { }
   class AdvancedMarkerElement extends Overlay { set map(m) { this.setMap(m) } get map() { return this._m } setMap(m) { if (this._m) { this._m.items.delete(this); this._m.draw() } this._m = m; if (m) { m.items.add(this); m.draw() } } }
   class LatLngBounds {
     constructor() { this.n = -90; this.s = 90; this.e = -180; this.w = 180 }
@@ -220,5 +230,5 @@
   class Size { constructor(w, h) { this.width = w; this.height = h } }
   class Point { constructor(x, y) { this.x = x; this.y = y } }
 
-  window.__TP_FAKE_GOOGLE__ = { maps: { Map: GMap, Marker, Polyline, LatLngBounds, Size, Point, marker: { AdvancedMarkerElement }, places: { Place, AutocompleteSuggestion, AutocompleteSessionToken } } }
+  window.__TP_FAKE_GOOGLE__ = { maps: { Map: GMap, Marker, Polyline, Circle, LatLngBounds, Size, Point, marker: { AdvancedMarkerElement }, places: { Place, AutocompleteSuggestion, AutocompleteSessionToken } } }
 })()

@@ -1,6 +1,6 @@
 /* Your days: pick a stop, open a day, and fill each part of it. Tap any part to find a spot for it. */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, BedDouble, CalendarRange, Check, ChevronDown, ExternalLink, Lightbulb, Luggage, MapPin, Plane, Plus, TrainFront, X } from 'lucide-react'
+import { ArrowLeft, BedDouble, Check, ChevronDown, ExternalLink, Lightbulb, Luggage, MapPin, Plane, Plus, TrainFront, X } from 'lucide-react'
 import { useStore } from '../store'
 import { useScene } from '../components/LiveMap'
 import type { Pin, Scene } from '../components/LiveMap'
@@ -22,6 +22,8 @@ import type { Pt } from '../lib/geo'
 import { mapsLink } from '../lib/gmaps'
 import type { Flight, Stop } from '../lib/types'
 
+const PACE_N = { relaxed: 1, balanced: 2, packed: 3 } as const
+const PACE_WORD = { relaxed: 'Relaxed', balanced: 'Balanced', packed: 'Packed' } as const
 function DraftPreview({ stop }: { stop: Stop }) {
   const s = useStore()
   const d = s.draft
@@ -207,31 +209,28 @@ export default function DaysView({ id, day }: { id: string; day?: number }) {
   const ideas = s.placesOfStop(id)
   const toVote = s.uid ? ideas.filter(p => !p.votes?.[s.uid!]).length : 0
   const wanted = ideas.filter(p => isPicked(p)).length
+  const pace = stop.pace || 'balanced'
   const ruleDraft = () => {
-    const items = draftDays(stop, dayNs, s.live, s.weekdayOf, s.stops[s.stops.length - 1]?.id === id)
+    const items = draftDays(stop, dayNs, s.live, s.weekdayOf, s.stops[s.stops.length - 1]?.id === id, PACE_N[pace])
     if (!items.length) { s.notify('Nothing to place yet. Say yes to a few spots first.'); s.setIdeasFor(id); return }
     s.setDraft({ stopId: id, items, by: 'rules' })
   }
   const toggle = (n: number) => { setOpen(o => (o.includes(n) ? o.filter(x => x !== n) : [...o, n])); setActive(n) }
 
   return <section className="canvas-page days-page">
-    <div className="crumbs">
-      <a className="back" href="#trip" onClick={e => { e.preventDefault(); s.go({ name: 'trip' }) }}><ArrowLeft size={16} aria-hidden />Map</a>
-    </div>
     <nav className="stabs" aria-label="Stops">
       {s.stops.map((st, i) => { const d = s.stopDates(st.id); const peer = s.peers.find(p => !p.you && p.stop === st.id); return <a key={st.id} href={'#days/' + st.id} className={st.id === id ? 'on' : ''} aria-current={st.id === id ? 'page' : undefined} onClick={e => { e.preventDefault(); s.go({ name: 'days', id: st.id }, false) }}>
         <b><i aria-hidden>{i + 1}</i>{st.city}{peer && <span className="avatar sm" title={peer.name + ' is here'}>{peer.name.slice(0, 1).toUpperCase()}</span>}</b>
         <span>{d ? fmtDay(d.from).replace(/^\w+, /, '') + ' to ' + fmtDay(d.to).replace(/^\w+, /, '') : s.daysOfStop(st.id).length + (s.daysOfStop(st.id).length === 1 ? ' day' : ' days')}</span>
       </a> })}
     </nav>
-    <div className="days-top">
-      <nav className="seg-nav" aria-label={stop.city}>
-        <a href={'#stop/' + id} onClick={e => { e.preventDefault(); s.go({ name: 'stop', id }) }}><BedDouble size={15} aria-hidden />Stay</a>
-        <span className="on" aria-current="page"><CalendarRange size={15} aria-hidden />Your days</span>
-      </nav>
-      <span className="days-acts">
-        <button type="button" className="btn sm" disabled={!s.canEdit} onClick={ruleDraft}>Draft these days</button>
-      </span>
+    <div className="pace6" data-pace={pace}>
+      <p className="p6-h sm">How full should {stop.city} days be?</p>
+      <div className="pace6-r" role="group" aria-label={'Pace in ' + stop.city}>
+        {(['relaxed', 'balanced', 'packed'] as const).map(k => <button key={k} type="button" className={'cchip' + (pace === k ? ' on' : '')} aria-pressed={pace === k} disabled={!s.canEdit} onClick={() => { if (s.guard() && pace !== k) void s.setStop(id, { pace: k }, 'pace') }}>{PACE_WORD[k]}{pace === k && <Check size={13} strokeWidth={3} aria-hidden />}</button>)}
+        <button type="button" className="btn pri sm" disabled={!s.canEdit} onClick={ruleDraft}>Draft these days</button>
+      </div>
+      <p className="g-sub small">{pace === 'relaxed' ? 'One thing a day, and the rest open.' : pace === 'packed' ? 'Up to three things a day.' : 'Two things a day, plus meals.'}{stayOf(stop) ? ' Staying at ' + stayOf(stop)!.name + '.' : ''}</p>
     </div>
     <div className="spots-strip" data-spots>
       <button type="button" className="spots-main" onClick={() => s.setIdeasFor(id)} aria-label={'Spots in ' + stop.city}>

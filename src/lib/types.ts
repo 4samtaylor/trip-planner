@@ -23,7 +23,7 @@ export type Place = Stamp & {
   day?: number | null; slot?: Slot | null; slotOrder?: number | null
   placeId?: string; lat?: number; lng?: number; address?: string; rating?: number; ratings?: number; price?: number; mapsUrl?: string
 }
-export type Leg = { from: string; to: string; date: string }
+export type Leg = { from: string; to: string; date: string; who?: string[] }
 export type Trip = Stamp & {
   name?: string
   start?: string | null; end?: string | null; route?: string
@@ -40,6 +40,10 @@ export type Trip = Stamp & {
   dest?: { name: string; placeId?: string; lat?: number; lng?: number; country?: string } | null
   wizard?: { step?: number; done?: boolean | null } | null
   est?: { hotel?: number | null; food?: number | null; fun?: number | null; local?: number | null } | null
+  /* v6 */
+  nights?: number | null
+  v6?: number | null
+  later?: Record<string, boolean | null> | null
 }
 export type Stay = {
   placeId?: string; name: string; lat?: number; lng?: number; address?: string
@@ -53,6 +57,7 @@ export type Stop = Stamp & {
   sideTrips?: string[]; notes?: string | null
   placeId?: string; lat?: number; lng?: number; country?: string
   shortlist?: Record<string, ShortItem | null>
+  pace?: 'relaxed' | 'balanced' | 'packed' | null
 }
 /* One idea for a slot that isn't on the saved list: a place from the map that one of you put forward. */
 export type Cand = Spot & { ideaId?: string; by?: string; at?: number; votes?: Record<string, Vote | null> }
@@ -71,8 +76,8 @@ export type Item = Stamp & { id: string; text: string; group?: string; done?: bo
 export type Q = Stamp & { id: string; q: string; a?: string | null; order?: number; options?: string[]; votes?: Record<string, number | null>; by?: string; at?: number }
 export type Seen = { id: string; at?: number }
 
-/* Four places. Home; Map (the trip, and one stop's stay); Days; Wallet. */
+/* Three places in v6: Trip (the map, the rail and one decision), Days, Wallet. Old trip and stop links land on Trip. */
 export type View = { name: 'home' } | { name: 'trip' } | { name: 'stop'; id: string } | { name: 'days'; id: string; day?: number } | { name: 'wallet' }
-export type TabId = 'home' | 'map' | 'days' | 'wallet'
-export const tabOf = (v: View): TabId => (v.name === 'home' ? 'home' : v.name === 'wallet' ? 'wallet' : v.name === 'days' ? 'days' : 'map')
-export type SheetId = 'book' | 'pack' | 'check' | 'settings' | 'trips' | 'polls' | null
+export type TabId = 'home' | 'days' | 'wallet'
+export const tabOf = (v: View): TabId => (v.name === 'wallet' ? 'wallet' : v.name === 'days' ? 'days' : 'home')
+export type SheetId = 'book' | 'pack' | 'check' | 'settings' | 'trips' | 'polls' | 'people' | null

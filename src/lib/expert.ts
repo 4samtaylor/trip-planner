@@ -89,6 +89,15 @@ export const AREAS: Record<string, Area[]> = {
   Kawaguchiko: [{ name: 'North shore of the lake', why: 'Fuji out of your window at sunrise.', pick: true }],
   Miyajima: [{ name: 'Near the ferry pier', why: 'See the torii lit up after the last day boat.', pick: true }],
 }
+/* Roughly where each neighbourhood is, so the map can draw it. */
+export const AREA_PTS: Record<string, [number, number]> = {
+  'Shinjuku': [35.6909, 139.7003], 'Asakusa or Ueno': [35.7121, 139.7867], 'Shibuya or Harajuku': [35.6640, 139.7020],
+  'Gion or Kawaramachi': [35.0042, 135.7726], 'Kyoto Station': [34.9858, 135.7588],
+  'Namba': [34.6659, 135.5013], 'Umeda': [34.7055, 135.4983],
+  'Hondori or Peace Park': [34.3930, 132.4570], 'Hiroshima Station': [34.3976, 132.4753],
+  'Gora ryokan': [35.2497, 139.0477], 'Hakone-Yumoto': [35.2326, 139.1050],
+  'On the willow canal': [35.6258, 134.8114], 'North shore of the lake': [35.5176, 138.7519], 'Near the ferry pier': [34.2996, 132.3218],
+}
 export const STAY_TIP: Record<string, string> = {
   Hakone: 'Pick a ryokan with dinner and breakfast included. Book 3 months out.',
   Kyoto: 'Kyoto fills first. Book as soon as your dates are set.',

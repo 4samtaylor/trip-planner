@@ -13,7 +13,7 @@ const WORD: Record<Vote, string> = { yes: 'Yes', maybe: 'Maybe', pass: 'Pass' }
 const ART: Record<string, typeof Camera> = { Food: Utensils, Historic: Landmark, Sight: Camera, Nature: Trees, Onsen: Waves, Nightlife: Martini, Shopping: ShoppingBag, Experience: Sparkles, 'Day trip': TrainFront }
 const HUE: Record<string, number> = { Food: 18, Historic: 262, Sight: 222, Nature: 150, Onsen: 196, Nightlife: 300, Shopping: 38, Experience: 340, 'Day trip': 170 }
 
-export function DeckView({ list, onDone, embedded }: { list: Place[]; onDone: () => void; embedded?: boolean }) {
+export function DeckView({ list, onDone, embedded, extra, onFront, doneLabel }: { list: Place[]; onDone: () => void; embedded?: boolean; extra?: (p: Place) => string; onFront?: (p: Place | null) => void; doneLabel?: string }) {
   const s = useStore()
   /* The deck is fixed when it opens, so a card never jumps as votes land. */
   const [cards] = useState(() => list.slice(0, 40))
@@ -23,6 +23,7 @@ export function DeckView({ list, onDone, embedded }: { list: Place[]; onDone: ()
   const [mine, setMine] = useState<Record<string, Vote>>({})
   const start = useRef<{ x: number; y: number; id: number } | null>(null)
   const cur = cards[i], next = cards[i + 1]
+  useEffect(() => { onFront?.(cur || null) }, [cur?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const friendYes = (p: Place) => Object.entries(p.votes || {}).filter(([k, v]) => k !== s.uid && v === 'yes').map(([k]) => k)
   const both = useMemo(() => cards.filter(p => mine[p.id] === 'yes' && friendYes(p).length > 0).length, [mine, cards]) // eslint-disable-line react-hooks/exhaustive-deps
   const cast = (v: Vote) => {
@@ -55,7 +56,7 @@ export function DeckView({ list, onDone, embedded }: { list: Place[]; onDone: ()
       <span className="cel-check big" aria-hidden><Check size={30} strokeWidth={3.5} /></span>
       <h2>Done!</h2>
       <p>{n === 0 ? 'Nothing left to vote on.' : both > 0 ? 'You and ' + (names[0] || 'your friend') + ' both want ' + both + ' of these.' : 'You said yes to ' + yes + ' of ' + n + '.' + (names[0] ? ' ' + names[0] + ' will see your votes.' : '')}</p>
-      <button type="button" className="btn pri big" onClick={onDone}>{embedded ? 'Go to the trip' : 'Done'}</button>
+      <button type="button" className="btn pri big" onClick={onDone}>{doneLabel || (embedded ? 'Go to the trip' : 'Done')}</button>
     </div>
   }
   const card = (p: Place, top: boolean) => {
@@ -69,6 +70,7 @@ export function DeckView({ list, onDone, embedded }: { list: Place[]; onDone: ()
         {by && <p className="dcard-by"><span className="avatar xs">{s.nameOf(by).slice(0, 1).toUpperCase()}</span>{s.nameOf(by)} {p.by === by ? 'suggested' : 'said yes'}</p>}
         <h3>{p.name}</h3>
         <p className="dcard-m">{p.city}{p.rating ? <> · <Star size={12} fill="currentColor" aria-hidden /> {p.rating.toFixed(1)}{p.ratings ? ' (' + countText(p.ratings) + ')' : ''}</> : null}{p.price != null ? ' · ' + priceText(p.price) : ''}</p>
+        {extra && extra(p) && <p className="dcard-x">{extra(p)}</p>}
         {(p.note || PLACE_TIP[p.id]) && <p className="dcard-n">{p.note || PLACE_TIP[p.id]}</p>}
       </div>
     </article>

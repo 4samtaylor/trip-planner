@@ -3,7 +3,7 @@
 import type { Place, Stop } from './types'
 
 export type ActRow = { id: number | string; path: string; op: 'create' | 'update' | 'delete'; by: string | null; at: string; before: any; after: any }
-export type Link = { tab: 'home' | 'map' | 'days' | 'wallet'; stop?: string; day?: number; spots?: boolean; poll?: string }
+export type Link = { tab: 'home' | 'map' | 'days' | 'wallet'; stop?: string; day?: number; spots?: boolean; poll?: string; step?: string }
 export type CardLine = { text: string; before?: string; after?: string; sub?: string; target?: string }
 export type Card = {
   id: string; by: string; at: number; kind: string
@@ -23,6 +23,7 @@ export type Ctx = {
   bookingLabel?: (key: string) => string
   targetLabel?: (target: string) => string
   dayStop?: (n: number) => string | null     // the stop id a day belongs to
+  propOf?: (id: string) => { dec?: string; payload?: any } | undefined
 }
 
 /* Kept here (not imported) so this file runs on its own in the unit tests. */
@@ -47,6 +48,28 @@ export const safeKey = (s: string) => s.replace(/[^A-Za-z0-9_.:-]+/g, '-').slice
 
 type Ev = { kind: string; scope: string; by: string; at: number; path: string; d: Record<string, any> }
 
+/* v6 proposals, said plainly. Kept here so this file still runs on its own. */
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const stepOfDec = (dec: string) => (dec === 'when' || dec === 'dates' ? 'when' : dec === 'route' ? 'route' : dec === 'airports' ? 'flights' : 'stays')
+const ymdText = (x: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(x || ''); return m ? MON[+m[2] - 1] + ' ' + +m[3] : '' }
+export function propWords(dec: string, pay: any, stopCity = ''): string {
+  if (!pay) return 'a plan'
+  if (dec === 'when') return pay.month ? ({ early: 'early ', mid: 'mid ', late: 'late ' } as Record<string, string>)[pay.part || ''] + MONTH[(pay.month - 1 + 12) % 12] + (pay.nights ? ', ' + pay.nights + ' nights' : '') : (pay.season || 'a time') + ', ' + pay.nights + ' nights'
+  if (dec === 'dates') return ymdText(pay.start) + ' to ' + ymdText(pay.end)
+  if (dec === 'route') return (Array.isArray(pay.legs) ? pay.legs : []).map((l: any) => l.name + ' ' + l.nights).join(' → ') || 'a route'
+  if (dec === 'airports') return pay.in + ' in, ' + pay.out + ' home'
+  if (dec.startsWith('area:')) return pay.name + (stopCity ? ' in ' + stopCity : '')
+  return String(pay.name || 'a place') + (stopCity ? ' in ' + stopCity : '')
+}
+function legDiff(from: any[], to: any[]): string {
+  const a = new Map(from.map(l => [l.cityKey, l])), b = new Map(to.map(l => [l.cityKey, l]))
+  const out: string[] = []
+  for (const l of to) { const o = a.get(l.cityKey); if (!o) out.push('+' + l.name + ' ' + l.nights); else if (o.nights !== l.nights) out.push((l.nights > o.nights ? '+' : '−') + Math.abs(l.nights - o.nights) + ' ' + l.name) }
+  for (const l of from) if (!b.has(l.cityKey)) out.push('−' + l.name)
+  return out.join(', ')
+}
+
 /* What one log row means. A row can say more than one thing (a vote and a day in the same write). */
 export function eventsOf(r: ActRow, ctx: Ctx): Ev[] {
   if (!r.by || r.by === ctx.me) return []
@@ -60,6 +83,31 @@ export function eventsOf(r: ActRow, ctx: Ctx): Ev[] {
   /* A big doc comes with no before and after. Say that it changed, from what we can see now. */
   const blind = r.op === 'update' && (!b || !a)
 
+  if (col === 'props' && a && typeof a.dec === 'string') {
+    if (id.startsWith('m-')) return out
+    const city = a.dec.includes(':') ? ctx.stops.find(s => s.id === a.dec.slice(a.dec.indexOf(':') + 1))?.city || '' : ''
+    const words = propWords(a.dec, a.payload, city)
+    if (r.op === 'create' && a.by === r.by) {
+      const parent = a.parent ? ctx.propOf?.(a.parent) : undefined
+      const diff = a.dec === 'route' && parent?.payload?.legs && Array.isArray(a.payload?.legs) ? legDiff(parent.payload.legs, a.payload.legs) : ''
+      ev('prop-new', a.dec, { id, dec: a.dec, words, diff, city })
+    } else if (r.op !== 'create' && b && !b.in?.[r.by] && a.in?.[r.by]) ev('prop-in', a.dec, { id, dec: a.dec, words, city })
+    return out
+  }
+  if (col === 'picks' && a && id === r.by) {
+    const bc = isObj(b?.cities) ? b!.cities : {}, ac = isObj(a.cities) ? a.cities : {}
+    const added = Object.keys(ac).filter(k => isObj(ac[k]) && !ac[k].mig && !isObj(bc[k])).map(k => cut(ac[k].name, 40))
+    if (added.length) ev('picks', '', { names: added })
+    return out
+  }
+  if (col === 'decisions' && a && isObj(a.lock) && a.lock.prop && (!isObj(b?.lock) || b!.lock.prop !== a.lock.prop)) {
+    if (a.lock.method === 'migrated') return out
+    const city = id.includes(':') ? ctx.stops.find(s => s.id === id.slice(id.indexOf(':') + 1))?.city || '' : ''
+    ev('dec-lock', '', { dec: id, a: cut(a.a, 80), city })
+    return out
+  }
+  if (col === 'decisions' && a && 'lock' in a) return out
+  if (col === 'nudges') return out
   if (col === 'places') {
     const cur = a || b || ctx.places[id] || {}
     const name = cut(cur.name || 'a spot', 60), city = String(cur.city || '')
@@ -267,6 +315,14 @@ function cardOf(g: Ev[], ctx: Ctx): Card | null {
     case 'comment': { const mine = g.some(e => e.d.mine); const label = ctx.targetLabel?.(last.d.target) || ''; return mk((mine ? 'mentioned you' : 'left a comment') + (label ? ' on ' + label : ''), g.map(e => ({ text: '“' + e.d.text + '”' })), linkOfTarget(last.d.target, ctx), 'See it', last.d.target || undefined) }
     case 'reaction': { const xs = lastBy(g, e => e.d.target); const label = (e: Ev) => ctx.targetLabel?.(e.d.target) || 'something of yours'; return mk(xs.length === 1 ? 'reacted ' + xs[0].d.emoji + ' to ' + label(xs[0]) : 'reacted to ' + xs.length + ' things', xs.length > 1 ? xs.map(e => ({ text: e.d.emoji + ' ' + label(e) })) : [], linkOfTarget(xs[0].d.target, ctx), 'See it', xs[0].d.target) }
     case 'joined': return mk('joined the trip', [], undefined, '')
+    case 'prop-new': {
+      const e = last, dec = e.d.dec as string
+      const what = dec === 'route' ? 'a route' + (e.d.diff ? ': ' + e.d.diff : '') : dec === 'when' ? e.d.words : dec === 'dates' ? 'dates: ' + e.d.words : dec === 'airports' ? 'airports: ' + e.d.words : dec.startsWith('area:') ? 'staying in ' + e.d.words : e.d.words
+      return mk('suggested ' + what, [{ text: e.d.words, target: 'prop:' + e.d.id }], { tab: 'home', step: stepOfDec(dec), ...(e.d.city ? { stop: dec.slice(dec.indexOf(':') + 1) } : {}) }, 'See it', 'prop:' + e.d.id)
+    }
+    case 'prop-in': { const e = last; return mk('is in on ' + e.d.words, [], { tab: 'home', step: stepOfDec(e.d.dec) }, 'See it', 'prop:' + e.d.id) }
+    case 'dec-lock': { const e = last, dec = e.d.dec as string; const what = dec === 'route' ? 'the route' : dec === 'when' ? 'when' : dec === 'dates' ? 'the dates' : dec === 'airports' ? 'the airports' : dec.startsWith('area:') ? 'the ' + (e.d.city || '') + ' area' : 'the ' + (e.d.city || '') + ' stay'; return mk('locked in ' + what.replace('  ', ' ') + (e.d.a ? ': ' + e.d.a : ''), [], { tab: 'home', step: stepOfDec(dec) }, 'See it') }
+    case 'picks': { const names = [...new Set(g.flatMap(e => e.d.names as string[]))]; return mk('picked ' + list(names, 4), [], { tab: 'home', step: 'where' }, 'See the map') }
     case 'touch': { const xs = lastBy(g, e => e.d.label); return mk('updated ' + list(xs.map(e => e.d.label)), [], xs[0].d.link.city ? { tab: 'days', stop: stopLink(ctx, xs[0].d.link.city), spots: true } : xs[0].d.link, 'See it') }
   }
   return null
@@ -280,6 +336,7 @@ export function linkOfTarget(target: string, ctx: Ctx): Link | undefined {
   if (k === 'cand') { const n = Number(a.replace(/^d/, '')); return { tab: 'days', stop: ctx.dayStop?.(n) || undefined, day: n } }
   if (k === 'poll') return { tab: 'home', poll: a }
   if (k === 'route' || k === 'trip') return { tab: 'map' }
+  if (k === 'prop') { const p = ctx.propOf?.(a); const dec = p?.dec || 'route'; return { tab: 'home', step: stepOfDec(dec) } }
   return undefined
 }
 
