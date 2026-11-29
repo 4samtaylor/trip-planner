@@ -19,6 +19,8 @@ import { Dots, Menu, StarBtn, VoteSeg } from './bits'
 import { FriendLine, PlaceLinks, Rating } from './ui'
 import { Field } from './Field'
 import { AirportField } from './FlightBar'
+import { PastedStay, SpotPhoto, SpotPreview, SpotSuggest, readPaste, useMapsPaste } from './SpotBits'
+import type { Preview } from '../lib/gmaps'
 
 /* A panel that slides over the canvas. Escape or the X closes it. Not a browser dialog. */
 export function Sheet({ title, sub, onClose, children, narrow }: { title: string; sub?: string; onClose: () => void; children: ReactNode; narrow?: boolean }) {
@@ -203,6 +205,7 @@ function PlaceRow({ p, stop, dayNs }: { p: Place; stop: Stop; dayNs: number[] })
   return <li className={'prow' + (open ? ' open' : '')} data-id={p.id}>
     <div className="prow-main">
       <Dots p={p} />
+      <SpotPhoto p={p} className="sm" />
       <button type="button" className="prow-name" aria-expanded={open} onClick={() => setOpen(!open)}>
         <b>{s.isNew(p, 'days') && <i className="newdot" />}{p.name}</b>
         <span>{suggester ? <em className="sugg">{s.nameOf(suggester)} suggested</em> : null}{suggester ? ' · ' : ''}{p.city !== stop.city ? p.city + ' · ' : ''}{p.type}{onDay ? ' · Day ' + onDay + ', ' + slotLabel(normSlot(p.slot)).toLowerCase() : ''}</span>
@@ -225,7 +228,7 @@ function PlaceRow({ p, stop, dayNs }: { p: Place; stop: Stop; dayNs: number[] })
             <option value="">No day yet</option>
             {dayNs.map(n => <optgroup key={n} label={'Day ' + n + (s.dateOf(n) ? ' · ' + fmtDay(s.dateOf(n)!) : '')}>{SLOTS.map(sl => <option key={sl.id} value={n + ':' + sl.id}>Day {n} · {sl.label}</option>)}</optgroup>)}
           </select></label>}
-        <Menu label={'More for ' + p.name} items={[{ label: 'Drop from the trip', danger: true, onPick: () => s.setStatus(p, 'Skip') }]} />
+        <Menu label={'More for ' + p.name} items={[...(voteOf(p, s.uid) ? [{ label: 'Take back my vote', onPick: () => s.clearVote(p) }] : []), { label: 'Drop from the trip', danger: true, onPick: () => s.setStatus(p, 'Skip') }]} />
       </div>
     </div>}
   </li>
@@ -273,6 +276,10 @@ export function Capture() {
   const [name, setName] = useState(s.capture?.name || ''), [url, setUrl] = useState(''), [type, setType] = useState('Sight'), [note, setNote] = useState('')
   const [city, setCity] = useState<string | null>(preset || null)
   const [busy, setBusy] = useState(false)
+  const [pv, setPv] = useState<Preview | null>(null)
+  /* Paste anything: a Google Maps link runs one search into the preview; a Booking or Airbnb link becomes a stay. */
+  const pasted = readPaste(url || name)
+  const mapsState = useMapsPaste(pasted?.kind === 'maps' ? pasted.query : '', p => { setPv(p) })
   const routeCities = [...s.stops.map(x => x.city), ...s.stops.flatMap(x => x.sideTrips || [])]
   const all = [...new Set([...routeCities, ...(s.japan ? CANDS.map(c => c.city) : []), ...s.places.map(p => p.city)])].filter(c => c !== 'Japan' && c !== 'Somewhere')
   const guess = preset || ruleCity(name + ' ' + url + ' ' + note, all)
@@ -288,12 +295,17 @@ export function Capture() {
     setBusy(false)
     if (!id) return
     const on = routeCities.some(c => c.toLowerCase() === final.toLowerCase())
-    s.notify(final === 'Somewhere' ? 'Saved, with your yes. It’ll wait until it has a city.' : 'Filed under ' + final + ', with your yes.' + (s.stops.length && !on ? ' ' + final + ' isn’t on the route yet.' : ''), () => { void s.removeDoc('places', { id }, name.trim()) })
+    const st = s.stops.find(x => x.city.toLowerCase() === final.toLowerCase())
+    s.notify(final === 'Somewhere' ? 'Saved. It’ll wait until it has a stop.' : 'Saved to ' + final + (s.stops.length && !on ? '. ' + final + ' isn’t on the route yet.' : ''), () => { void s.removeDoc('places', { id }, name.trim()) }, st ? { label: 'View in Days', run: () => s.go({ name: 'days', id: st.id }) } : undefined, 6000)
     close()
   }
-  return <Sheet title="Save a spot" sub="A café, a view, a bar, an onsen. We’ll file it in the right city." onClose={close} narrow>
+  if (pv) return <Sheet title="Save a spot" onClose={close} narrow><SpotPreview pv={pv} preset={preset} onBack={() => setPv(null)} onDone={close} /></Sheet>
+  if (pasted?.kind === 'stay') return <Sheet title="Save a stay" onClose={close} narrow><PastedStay ps={pasted} preset={preset} onDone={close} /></Sheet>
+  return <Sheet title="Save a spot" sub="A café, a view, a hike, an onsen. Type it and pick it, we’ll find the stop it’s near." onClose={close} narrow>
     <form className="capture" onSubmit={save}>
-      <label className="fl">Name, or paste a link<input value={name} onChange={e => { const v = e.target.value; if (/^https:\/\/\S+$/.test(v.trim()) && !url) { setUrl(v.trim()); setName('') } else setName(v) }} placeholder="e.g. Cafe Mai:lish" autoFocus maxLength={300} /></label>
+      <label className="fl">Name, or paste a link<input value={name} onChange={e => { const v = e.target.value; if (/^https:\/\/\S+$/.test(v.trim()) && !url) { setUrl(v.trim()); setName('') } else setName(v) }} placeholder="e.g. hike Mount Fuji" autoFocus maxLength={300} /></label>
+      <SpotSuggest text={name} onPick={setPv} />
+      {pasted?.kind === 'maps' && <p className="tip" data-maps-paste>{mapsState === 'busy' ? 'Looking up that Google Maps link…' : pasted.query ? 'Couldn’t find “' + pasted.query + '”. Type the name instead.' : 'That link doesn’t say which place. Type the name instead.'}</p>}
       {dupe && <p className="tip warn">{dupe.name} is already on the list, in {dupe.city}.</p>}
       <label className="fl">Link (optional)<input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" inputMode="url" /></label>
       {badUrl && <p className="tip warn">Links need to start with https://</p>}

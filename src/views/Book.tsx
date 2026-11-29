@@ -6,70 +6,58 @@ import { CATS } from '../lib/rules'
 import { stayName } from '../lib/plan'
 import type { BookRow } from '../lib/rules'
 import type { Expense } from '../lib/types'
-import { Avatar, CopyText, Empty, Head } from '../components/bits'
+import { CopyText, Empty, Head, OfflineLine } from '../components/bits'
 import { JPY_PER_USD } from '../lib/estimate'
+import { BookedStay, BookingSheet } from './Stays'
 import { Field } from '../components/Field'
 
-function Row({ r }: { r: BookRow }) {
+/* One booking, one card: To book → Alex has it → Booked. One button moves it on; codes and prices come at Booked
+   (a stay opens the paste sheet). No selects or bare inputs in the list. */
+function Row({ r, onPaste }: { r: BookRow; onPaste: (stopId: string) => void }) {
   const s = useStore()
   const ro = !s.canEdit
   const b = s.bookings[r.key]
-  /* Flights and stays carry details, so ticking them opens the right form instead of flipping a bare switch. */
   const stop = r.stop ? s.stops.find(x => x.id === r.stop || x.city === r.stop) : undefined
-  const toggle = () => {
-    if (r.flight) { s.closeSheet(); s.setFlightForm({ flight: r.flight }); return }
-    if (r.leg && !r.booked) { s.closeSheet(); s.setFlightForm({ leg: r.leg }); return }
-    s.markBooked(r.key, r.place, !r.booked, r.item)
+  const stage = r.booked ? 2 : r.owner ? 1 : 0
+  const next = () => {
+    if (!s.guard()) return
+    if (stage === 0) { if (s.uid) void s.setBooking(r.key, { owner: s.uid }, 'owner'); return }
+    if (r.flight) { s.setFlightForm({ flight: r.flight }); return }
+    if (r.leg) { s.setFlightForm({ leg: r.leg }); return }
+    if (stop && r.key.startsWith('lodging')) { onPaste(stop.id); return }
+    s.markBooked(r.key, r.place, true, r.item)
   }
-  return <li className={'brow ' + r.tone + (r.booked ? ' booked' : '')} data-key={r.key}>
-    <label className="bcheck"><input type="checkbox" checked={r.booked} disabled={ro} onChange={toggle} aria-label={(r.booked ? 'Booked: ' : 'Mark booked: ') + r.item} /></label>
-    <div className="bitem">
-      <b>{s.isNew(b, 'wallet') && <i className="newdot" />}{r.item}</b>
-      {r.note && <span className="bnote">{r.note}</span>}
-      {r.hint && !r.booked && <span className="bnote hint-act">{r.hint}</span>}
-      {stop && <a className="bnote blink" href={'#d/stays/' + stop.id} onClick={e => { e.preventDefault(); s.setStep('stays', stop.id) }}>{stayName(stop) ? 'Open the stay' : 'Find a place to stay'}</a>}
-      {r.place && <button type="button" className="link bnote blink" onClick={() => s.followTarget('place:' + r.place!.id)}>See the spot</button>}
-      {r.flight && <button type="button" className="link bnote blink" onClick={() => { s.closeSheet(); s.setFlightForm({ flight: r.flight }) }}>Flight details</button>}
+  const steps = ['To book', r.owner ? (r.owner === s.uid ? 'You have it' : s.who(r.owner) + ' has it') : 'Someone takes it', 'Booked']
+  return <li className={'brow6 ' + r.tone + (r.booked ? ' booked' : '')} data-key={r.key}>
+    <div className="brow6-h">
+      <b>{s.isNew(b, 'wallet') && <i className="newdot" />}{stop && stayName(stop) ? stop.city + ' · ' + stayName(stop) : r.item}</b>
+      <span>{[r.dateLabel, r.countdown, r.cost ? money(r.cost) : ''].filter(Boolean).join(' · ') || r.note || ''}</span>
     </div>
-    <div className="bwhen">
-      <span className="bdate">{r.dateLabel || '–'}</span>
-      {r.timeLabel && <span className="btime">{r.timeLabel}</span>}
-    </div>
-    <span className={'count ' + r.tone}>{r.countdown || (r.booked ? 'Booked' : '')}</span>
-    <div className="bfields">
-    <label className="bf own"><span>Who</span>
-      <select value={r.owner} disabled={ro} aria-label={'Who books ' + r.item} onChange={e => { if (s.guard()) void s.setBooking(r.key, { owner: e.target.value || null }, 'owner') }}>
-        <option value="">Nobody</option>
-        {s.people.map(id => <option key={id} value={id}>{s.who(id)}</option>)}
-      </select>
-    </label>
-    <label className="bf code"><span>Confirmation #</span>
-      <Field value={r.code} ro={ro || !!r.flight} placeholder="Code" label={'Confirmation number for ' + r.item} onSave={v => { void s.setBooking(r.key, { code: v }); const st = stop && typeof stop.stay === 'object' && stop.stay ? stop : null; if (st) void s.setStop(st.id, { stay: { confirmation: v } }, 'stay') }} />
-    </label>
-    <label className="bf cost"><span>Cost $</span>
-      <Field type="number" value={r.cost ?? ''} ro={ro || !!r.flight} placeholder="0" label={'Cost in dollars for ' + r.item}
-        onSave={v => { const n = v === '' ? null : Number(v); void (r.place ? s.setPlace(r.place.id, { cost: n }, 'booking') : s.setBooking(r.key, { cost: n })) }} />
-    </label>
+    <ol className="bsteps" aria-label={'Status: ' + steps[stage]} data-stage={stage}>{steps.map((t, i) => <li key={i} className={i < stage ? 'done' : i === stage ? 'now' : ''}>{t}</li>)}</ol>
+    <div className="brow6-f">
+      {r.booked ? (r.code ? <CopyText text={r.code} label={'confirmation code for ' + r.item} /> : <span className="muted small">Booked</span>)
+        : <button type="button" className="btn sm" disabled={ro} onClick={next} data-advance>{stage === 0 ? 'I’ll book it' : 'Booked'}</button>}
+      {r.booked && <button type="button" className="link" disabled={ro} onClick={() => s.markBooked(r.key, r.place, false, r.item)}>Undo</button>}
+      {stop && !r.booked && <button type="button" className="link" onClick={() => s.setStep('stays', stop.id)}>Open the stay</button>}
+      {r.place && <button type="button" className="link" onClick={() => s.followTarget('place:' + r.place!.id)}>See the spot</button>}
     </div>
   </li>
 }
 
 function Timeline() {
   const s = useStore()
-  const todo = s.bookRows.filter(r => !r.booked)
-  const counts: Record<string, number> = {}
-  todo.forEach(r => { counts[r.owner || ''] = (counts[r.owner || ''] || 0) + 1 })
-  const ids = [...s.people, ''].filter((id, i, a) => a.indexOf(id) === i)
+  const [paste, setPaste] = useState('')
+  const [undated, setUndated] = useState(false)
+  const dated = s.bookRows.filter(r => r.dateLabel), loose = s.bookRows.filter(r => !r.dateLabel)
+  const todoLoose = loose.filter(r => !r.booked).length
+  const pst = paste ? s.stopMap[paste] : null
   return <section className="panel" id="sec-bookings">
-    <Head title="To book" sub={s.datesOk ? 'Sorted by what’s due first. Flights and stays you save show up here on their own.' : 'Set your trip dates and every deadline fills in.'}
-      right={!s.datesOk ? <button type="button" className="btn pri" onClick={() => s.setStep('when')}>Choose dates</button> : undefined} />
-    <div className="split" aria-label="Who is booking what">
-      <span className="split-l">Left to book</span>
-      {ids.map(id => <span key={id || 'none'} className={'split-i' + (!id && counts[''] ? ' warn' : '')}><Avatar id={id || null} /> {id ? s.who(id) : 'Nobody'} <b>{counts[id] || 0}</b></span>)}
-    </div>
-    {s.loading ? <Empty>Loading bookings…</Empty> : <ul className="blist">
-      <li className="bhead" aria-hidden><span /><span>Item</span><span>When</span><span /><span>Who</span><span>Confirmation #</span><span>Cost $</span></li>
-      {s.bookRows.map(r => <Row key={r.key} r={r} />)}</ul>}
+    {s.loading ? <Empty>Loading bookings…</Empty> : <ul className="blist6">
+      {dated.map(r => <Row key={r.key} r={r} onPaste={setPaste} />)}
+      {todoLoose > 0 && <li className="bloose"><button type="button" className="link" onClick={() => s.setStep('when')} data-pick-dates>Pick dates to see deadlines</button><button type="button" className="link" aria-expanded={undated} onClick={() => setUndated(!undated)}>{todoLoose} without a date</button></li>}
+      {(undated || !dated.length) && loose.map(r => <Row key={r.key} r={r} onPaste={setPaste} />)}
+    </ul>}
+    {pst && <BookingSheet st={pst} kind={(s.bookings[s.lodgingKey(pst)]?.kind as any) || 'hotel'} onClose={() => setPaste('')} />}
   </section>
 }
 
@@ -198,10 +186,13 @@ export function Checklist({ group }: { group: 'To do' | 'Pack' }) {
 function Passes() {
   const s = useStore()
   const rows = s.bookRows.filter(r => r.booked)
-  if (!rows.length) return null
+  /* Stays added from a pasted confirmation get the full card. */
+  const stays = s.stops.map(st => ({ key: s.lodgingKey(st), city: st.city, b: s.bookings[s.lodgingKey(st)] })).filter(x => x.b?.status === 'booked' && x.b.name).map(x => ({ ...x, b: { ...x.b!, id: x.key } }))
+  if (!rows.length && !stays.length) return null
   return <section className="panel" id="sec-booked">
     <Head title="Booked" sub="Tap a code to copy it." />
-    <ul className="passes">{rows.map(r => { const stop = r.stop ? s.stops.find(x => x.id === r.stop || x.city === r.stop) : undefined; return <li key={r.key} className="bpass" data-pass={r.key}>
+    {stays.length > 0 && <div className="bstays" data-wallet-stays>{stays.map(x => <BookedStay key={x.key} b={x.b} city={x.city} />)}</div>}
+    <ul className="passes">{rows.filter(r => !stays.some(x => x.key === r.key)).map(r => { const stop = r.stop ? s.stops.find(x => x.id === r.stop || x.city === r.stop) : undefined; return <li key={r.key} className="bpass" data-pass={r.key}>
       <span className="bpass-k">{r.flight ? 'Flight' : r.key.startsWith('lodging') ? 'Stay' : r.cat || 'Booking'}</span>
       <b>{stop && stayName(stop) ? stayName(stop) : r.item}</b>
       <small>{[stop && stayName(stop) ? stop.city : '', r.note && !(stop && stayName(stop)) ? r.note : '', r.owner ? s.who(r.owner) + ' booked' : '', r.cost ? money(r.cost) : ''].filter(Boolean).join(' · ')}</small>
@@ -225,7 +216,7 @@ function NextUp() {
     <p className="t6-k">Next to book · {done} of {s.bookRows.length} done</p>
     <div className={'next6-c ' + r.tone}>
       <b>{stop && stayName(stop) ? stop.city + ' · ' + stayName(stop) : r.item}</b>
-      <span>{[r.dateLabel, r.cost ? 'About ' + money(r.cost) : '', r.countdown].filter(Boolean).join(' · ') || r.note || 'No deadline'}</span>
+      <span>{[r.dateLabel, r.cost ? 'About ' + money(r.cost) : '', r.countdown].filter(Boolean).join(' · ') || r.note || (s.trip.start ? 'No deadline' : 'Pick dates to see the deadline')}</span>
       <span className="muted">{r.owner ? s.who(r.owner) + (r.owner === s.uid ? ' have it' : ' has it') : 'Nobody has it yet'}</span>
       <div className="g-actions">
         {link && <a className="btn" href={link} target="_blank" rel="noopener noreferrer">Book<ExternalLink size={13} aria-hidden /></a>}
@@ -244,6 +235,7 @@ export default function Book() {
   const todo = s.bookRows.filter(r => !r.booked).length, booked = s.bookRows.filter(r => r.booked).length
   return <section className="book wallet w6" aria-label="Wallet">
     <div className="page-h"><h2>Wallet</h2></div>
+    <OfflineLine />
     <NextUp />
     <Folded title="To book" n={todo} open><Timeline /></Folded>
     <Folded title="Booked" n={booked} open={booked > 0}><Passes /></Folded>

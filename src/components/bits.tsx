@@ -119,3 +119,12 @@ export function Avatar({ id }: { id?: string | null }) {
   const n = who(id)
   return <span className={'avatar' + (!id ? ' none' : id === uid ? ' me' : '')} aria-hidden>{id ? n.slice(0, 1).toUpperCase() : '?'}</span>
 }
+
+/* With no connection: what you see is the copy saved on this device, and when it was saved. */
+export function OfflineLine() {
+  const s = useStore()
+  if (!s.offline) return null
+  const m = s.savedAt ? Math.max(1, Math.round((Date.now() - s.savedAt) / 60000)) : 0
+  const ago = !m ? '' : m < 60 ? m + ' min ago' : m < 48 * 60 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + ' days ago'
+  return <p className="offline6" role="status" data-offline-line>Offline{ago ? ' · saved ' + ago : ''}. Codes and addresses still work; changes wait until you’re back.</p>
+}

@@ -315,14 +315,15 @@ def solo(b, w):
     check(step(pg) == 'when', 'a new trip opens on When')
     check(pg.locator('.trip6.short').count() == 1, 'When has the short map')
     pg.wait_for_timeout(900)
+    check(pg.locator('[data-when-pick]').count() == 1 and cards(pg).count() == 0, 'your own pick comes first; no season cards until you ask')
+    tap(pg, '[data-suggestions]')
     pc = cards(pg)
-    check(pc.count() == 3 and pg.locator('[data-panel="when"] .pc-pick').count() == 3, 'three planner cards, each marked Our pick')
+    picks = [x.lower() for x in pg.locator('[data-panel="when"] .pc-pick').all_inner_texts()]
+    check(pc.count() == 3 and picks.count('our pick') == 1, 'Suggestions: three planner cards, one marked Our pick: ' + str(picks))
     t = ' '.join(pc.first.inner_text().split())
     check('Early April · 10 nights' in t and 'Cherry blossom' in t, 'the first: ' + t[:80])
     shot(pg, f'when-cards-{tag}')
-    tap(pg, '[data-panel="when"] .row6 .link.strong')
-    check(pg.locator('[data-more] .mchips .cchip').count() == 12 and pg.locator('[data-more] .step48 b').inner_text() == '10 nights', 'Suggest another: month chips and big nights steppers, no keyboard')
-    tap(pg, '[data-more] .btn:has-text("Cancel")')
+    check(pg.locator('[data-when-pick] .mchips .cchip').count() == 12 and pg.locator('[data-when-pick] .step48 b').inner_text() == '10 nights', 'the picker: month chips and big nights steppers, no keyboard')
     tap(pg, pc.first.locator('.pc-in'))
     d = wait_doc('decisions/when', lambda x: bool(x.get('lock')))
     check(d and d['lock']['method'] == 'solo' and d['a'] == 'Early April · 10 nights', 'alone, I’m in on our pick locks it: ' + str(d and d.get('a')))
@@ -389,7 +390,7 @@ def resume(b, w):
     if pg.locator('[data-since] .link').count():
         tap(pg, '[data-since] .link')
         pg.wait_for_timeout(500)
-        check(pg.locator('.story, [data-catchup], .cu').count() >= 1 or pg.locator('[role="dialog"]').count() >= 1, 'See all opens the catch-up story viewer')
+        check(pg.locator('[data-chat]').count() == 1, 'See all opens Chat (the story viewer is gone)')
     finish(pg, 'resume')
 
 
@@ -460,7 +461,7 @@ def flights_stays(b, w):
     tap(alex, cards(alex).first.locator('.pc-in'))
     check(wait_doc('stops/tokyo', lambda x: x.get('area') == 'Shinjuku').get('area') == 'Shinjuku', 'area locked: stops/tokyo.area = Shinjuku')
     sam.wait_for_timeout(1200)
-    check('Where in Tokyo?' in sam.locator('.p6-h').inner_text() and sam.locator('.links6 a').count() == 2, 'then the place rung, with Booking and Airbnb links')
+    check('Where in Tokyo?' in sam.locator('.p6-h').inner_text() and sam.locator('[data-stay-kind]').count() == 1 and sam.locator('.links6 a').count() == 1, 'then the place rung: Hotel or Airbnb, with a Booking link for hotels')
     href = sam.locator('.links6 a').first.get_attribute('href')
     check('checkin=2027-04-06' in href and 'checkout=2027-04-09' in href and 'group_adults=2' in href, 'dates and guests filled in')
     tap(sam, sam.locator('.row6 .link.strong', has_text='Add one you found'))
@@ -618,6 +619,7 @@ def reduced(b, w):
     reset(fresh(alex=False, when=False))
     pg = open6(b, w, reduced=True)
     pg.wait_for_timeout(800)
+    tap(pg, '[data-suggestions]')
     tap(pg, cards(pg).first.locator('.pc-in'))
     pg.wait_for_timeout(200)
     anim = pg.evaluate("[...document.querySelectorAll('.pcard, .t6-panel, .t6-map')].map(e => getComputedStyle(e).animationName + '/' + getComputedStyle(e).transitionDuration)")
@@ -672,8 +674,9 @@ def review(b, w):
     alex.wait_for_timeout(1500)
     check(stops_now() == [('Tokyo', 4), ('Kyoto', 3), ('Osaka', 3)], 'and the plan is written once: ' + str(stops_now()))
     check(sam.locator('[data-panel="route"] .pcard.locked').count() == 1 and alex.locator('[data-panel="route"] .pcard.locked').count() == 1, 'both see it locked; no card sits all in and unlocked')
-    # 4. Reopen: the card stands again with nobody in, the plan stays
-    tap(alex, alex.locator('[data-panel="route"] .pcard.locked .pc-reopen .link'))
+    # 4. Reopen (no longer a link on the card: a lock is undone from its toast): the card stands again with nobody in, the plan stays
+    rpc('put_doc', 'props/pa', {'in': {SAM: None, ALEX: None}}, mode='merge', by=ALEX)
+    rpc('put_doc', 'decisions/route', {'lock': None, 'a': ''}, mode='merge', by=ALEX)
     d = wait_doc('decisions/route', lambda x: not x.get('lock'))
     alex.wait_for_timeout(1500)
     pa = docs()['props/pa']
@@ -699,7 +702,7 @@ def review(b, w):
     # 4. undoing dates puts the trip's dates back and unlocks the "when" that came with them
     reset(fresh(alex=False, when=False, extra={'trip/main': {**fresh()['trip/main'], 'start': '2027-05-01', 'end': '2027-05-08', 'length': 'dates'}}))
     pg = open6(b, w, hash_='#d/when')
-    tap(pg, pg.locator('[data-panel="when"] .link', has_text='We already know our dates'))
+    tap(pg, '[data-when-dates]')
     pg.wait_for_selector('[data-cal-sheet]')
     pg.locator('.cal-d[data-d="2027-04-06"]').click(); pg.locator('.cal-d[data-d="2027-04-16"]').click(); pg.locator('[data-cal-sheet] .cal-f .btn.pri').click()
     wait_doc('trip/main', lambda x: x.get('start') == '2027-04-06')
@@ -801,7 +804,484 @@ def final(b, w):
         finish(alex, 'final-alex'); finish(sam, 'final-sam')
 
 
-SCENARIOS = [decide, solo, resume, flights_stays, migrate, spots_wallet, start, invite, reduced, review, final]
+# ---------------------------------------------------------------- round 3: the phone fold, nights, reopen, toasts
+VISIBLE = """sel => { const el = document.querySelector(sel); if (!el) return 'missing'; const r = el.getBoundingClientRect();
+  if (r.top < 0 || r.bottom > innerHeight) return 'off screen: ' + Math.round(r.top) + '-' + Math.round(r.bottom);
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit && el.contains(hit) ? 'ok' : 'covered by ' + (hit ? hit.className : '?') }"""
+
+
+def round3(b, w):
+    tag = str(w)
+    print(f'\n== round 3: fold, nights, reopen, toasts at {w}px ==')
+    now = int(time.time() * 1000)
+    # 1. a card waiting on you: the short map, and I'm in on the first screen (390x664), after Your turn and after a reload
+    d = fresh(extra={'seen/' + SAM: {'at': now - 3 * 3600 * 1000}, 'picks/' + SAM: {'cities': {'tokyo': {'name': 'Tokyo', 'lat': 35.68, 'lng': 139.76, 'nights': 4}, 'kyoto': {'name': 'Kyoto', 'lat': 35.01, 'lng': 135.76, 'nights': 3}}},
+                     'props/ps': {'dec': 'route', 'by': SAM, 'at': now - 4 * 3600 * 1000, 'payload': {'legs': legs(('Tokyo', 4), ('Kyoto', 3), ('Osaka', 3))}, 'in': {SAM: 1}}})
+    reset(d)
+    rpc('put_doc', 'props/pa', {'dec': 'route', 'by': ALEX, 'at': now - 40 * 60000, 'parent': 'ps', 'payload': {'legs': legs(('Tokyo', 4), ('Kyoto', 4), ('Osaka', 2))}, 'in': {ALEX: now}}, mode='set', ago_min=40)
+    h = 664 if w < 700 else 800
+    pg = open_page(b, w, height=h, hash_='#d/when'); PUMP.append(pg)
+    pg.wait_for_selector('.trip6', timeout=15000); pg.wait_for_timeout(800)
+    pg.wait_for_selector('[data-since] .btn', timeout=6000)
+    tap(pg, '[data-since] .btn')
+    pg.wait_for_selector('[data-prop="pa"] .pc-in'); pg.wait_for_timeout(700)
+    if w < 700:
+        check(pg.locator('.trip6.short.wait').count() == 1, 'a card waiting on you: the short map')
+        v = pg.evaluate(VISIBLE, '[data-prop="pa"] .pc-in')
+        check(v == 'ok' and pg.evaluate('scrollY') == 0, f'390x664 after Your turn: I’m in is on the first screen without scrolling ({v})')
+        shot(pg, f'r3-fold-{tag}')
+    if pg.locator('[data-since]').count():
+        check(pg.evaluate("() => !!(document.querySelector('.t6-panel').compareDocumentPosition(document.querySelector('[data-since]')) & 4)"), 'Since you left sits under the open card when it points here')
+    pg.reload(); pg.wait_for_selector('.trip6', timeout=15000); pg.wait_for_timeout(1200)
+    pg.wait_for_selector('[data-prop="pa"] .pc-in', timeout=6000); pg.wait_for_timeout(400)
+    check(step(pg) == 'route', 'after a reload it opens on Route again')
+    if w < 700:
+        v = pg.evaluate(VISIBLE, '[data-prop="pa"] .pc-in')
+        check(v == 'ok' and pg.evaluate('scrollY') == 0, f'390x664 after a reload: I’m in is on the first screen without scrolling ({v})')
+    if pg.locator('[data-since]').count():
+        check(pg.evaluate("() => !!(document.querySelector('.t6-panel').compareDocumentPosition(document.querySelector('[data-since]')) & 4)"), 'and Since you left is under it after a reload too')
+    # 8. a toast on a phone never covers the rail
+    tap(pg, '[data-prop="pa"] .pc-in')
+    pg.wait_for_timeout(300)
+    if w < 700 and pg.locator('.toast').count():
+        tb, rb = pg.locator('.toasts').bounding_box(), pg.locator('.rail').bounding_box()
+        check(tb['y'] >= rb['y'] + rb['height'] - 1 or tb['y'] + tb['height'] <= rb['y'], f'the toast sits below the rail, not on it (toast {round(tb["y"])}, rail ends {round(rb["y"] + rb["height"])})')
+        shot(pg, f'r3-toast-{tag}')
+    finish(pg, 'r3-fold')
+
+    # 2. the route locks at 8 nights on a 10-night trip: one tap to make the trip fit
+    for dates in (True, False):
+        d = planned(dates=dates)
+        L8 = legs(('Tokyo', 3), ('Kyoto', 3), ('Osaka', 2))
+        d['props/r1']['payload'] = {'legs': L8}
+        d['decisions/route']['a'] = 'Tokyo 3 → Kyoto 3 → Osaka 2'
+        d['stops/kyoto']['nights'] = 3; d['stops/osaka']['nights'] = 2
+        reset(d)
+        pg = open6(b, w, hash_='#d/route')
+        pg.wait_for_selector('[data-nights-fit]', timeout=5000)
+        t = pg.locator('[data-nights-fit]').inner_text()
+        check('Make it 8 nights?' in t, 'the route locked at 8 of 10 nights: "Make it 8 nights?"')
+        check(' of 10' not in pg.locator('[data-panel="route"] .rmeta').first.inner_text(), 'no standing amber "8 of 10 nights" on the plan')
+        btn = pg.locator('[data-fit]').inner_text()
+        check(btn == ('Move end date to Apr 14' if dates else 'Make it 8 nights'), 'the one tap: ' + btn)
+        if dates and w < 700:
+            shot(pg, f'r3-nights-{tag}')
+        tap(pg, '[data-fit]')
+        if dates:
+            dd = wait_doc('decisions/dates', lambda x: (x.get('lock') or {}).get('prop') not in (None, 'd1'), timeout=5)
+            tm = wait_doc('trip/main', lambda x: x.get('end') == '2027-04-14', timeout=5)
+            check(tm.get('end') == '2027-04-14' and tm.get('nights') == 8 and dd.get('a') == 'Apr 6–14', 'the dates lock moves the end to Apr 14: ' + str((dd.get('a'), tm.get('end'), tm.get('nights'))))
+            wd = wait_doc('decisions/when', lambda x: '8 nights' in str(x.get('a')), timeout=5)
+            check('8 nights' in str(wd.get('a')) and (wd.get('lock') or {}).get('prop') != 'pl-when-1', 'and the when lock follows: ' + str(wd.get('a')))
+        else:
+            wd = wait_doc('decisions/when', lambda x: (x.get('lock') or {}).get('prop') != 'pl-when-1', timeout=5)
+            tm = wait_doc('trip/main', lambda x: x.get('nights') == 8, timeout=5)
+            check('8 nights' in str(wd.get('a')) and tm.get('nights') == 8, 'no dates: the when lock takes 8 nights: ' + str((wd.get('a'), tm.get('nights'))))
+        pg.wait_for_timeout(600)
+        check(pg.locator('[data-nights-fit]').count() == 0, 'and the question goes away')
+        check(pg.locator('.toast button', has_text='Undo').count() == 1, 'with an Undo')
+        finish(pg, 'r3-nights')
+
+    # 3. reopen: the plan that stands, the newest card per person; our picks wait under More options
+    d = planned(dates=False, extra={
+        'picks/' + SAM: {'cities': {'tokyo': {'name': 'Tokyo', 'lat': 35.68, 'lng': 139.76, 'nights': 3}, 'kyoto': {'name': 'Kyoto', 'lat': 35.01, 'lng': 135.76, 'nights': 4}}},
+        'picks/' + ALEX: {'cities': {'tokyo': {'name': 'Tokyo', 'lat': 35.68, 'lng': 139.76, 'nights': 3}, 'osaka': {'name': 'Osaka', 'lat': 34.7, 'lng': 135.5, 'nights': 3}}},
+        'props/pa1': {'dec': 'route', 'by': ALEX, 'at': 20, 'payload': {'legs': legs(('Tokyo', 4), ('Osaka', 6))}, 'in': {ALEX: 20}},
+        'props/pa2': {'dec': 'route', 'by': ALEX, 'at': 30, 'payload': {'legs': legs(('Tokyo', 5), ('Osaka', 5))}, 'in': {ALEX: 30}},
+        'props/ps1': {'dec': 'route', 'by': SAM, 'at': 25, 'payload': {'legs': legs(('Tokyo', 2), ('Kyoto', 8))}, 'in': {}},
+        'props/plx1': {'dec': 'route', 'by': 'planner', 'at': 3, 'label': 'Fewest moves', 'payload': {'legs': legs(('Tokyo', 5), ('Kyoto', 5))}, 'in': {ALEX: 3}},
+        'props/plx2': {'dec': 'route', 'by': 'planner', 'at': 2, 'label': 'See more', 'payload': {'legs': legs(('Tokyo', 2), ('Hakone', 2), ('Kyoto', 6))}, 'in': {ALEX: 2}},
+    })
+    reset(d)
+    pg = open6(b, w, hash_='#d/route')
+    pg.wait_for_selector('[data-prop="r1"].locked')
+    rpc('put_doc', 'props/r1', {'in': {SAM: None, ALEX: None}}, mode='merge')
+    rpc('put_doc', 'decisions/route', {'lock': None, 'a': ''}, mode='merge')
+    wait_doc('decisions/route', lambda x: not x.get('lock'), timeout=5)
+    pg.wait_for_timeout(1200)
+    ids = pg.locator('.car .pcard').evaluate_all('els => els.map(e => e.dataset.prop)')
+    check(ids[:1] == ['r1'] and set(ids[1:]) == {'pa2', 'ps1'} and len(ids) == 3, 'reopened: the plan that stands, then the newest card per person: ' + str(ids))
+    check(pg.locator('.car [data-prop="r1"] .pc-t').inner_text() == 'The plan now', 'the standing plan says so')
+    check(pg.locator('.car .pcard.planner').count() == 0, 'our picks are not in the carousel')
+    check('more options' in pg.locator('[data-panel="route"] .pfold-b').inner_text(), 'they wait under More options: ' + pg.locator('[data-panel="route"] .pfold-b').inner_text())
+    finish(pg, 'r3-reopen')
+
+    # 6. one "Our pick" per carousel; after Suggest this the carousel goes to the new card
+    d = fresh(extra={
+        'props/plx1': {'dec': 'route', 'by': 'planner', 'at': 3, 'label': 'Fewest moves', 'payload': {'legs': legs(('Tokyo', 5), ('Kyoto', 5))}, 'in': {ALEX: 3}},
+        'props/plx2': {'dec': 'route', 'by': 'planner', 'at': 2, 'label': 'See more', 'payload': {'legs': legs(('Tokyo', 2), ('Hakone', 2), ('Kyoto', 6))}, 'in': {ALEX: 2}},
+    })
+    reset(d)
+    pg = open6(b, w, hash_='#d/route')
+    pg.wait_for_selector('.car [data-prop="plx2"]')
+    picks = [x.lower() for x in pg.locator('.car .pc-pick').all_inner_texts()]
+    check(picks.count('our pick') == 1 and len(picks) == 2, 'one "Our pick" in the carousel, the other is another idea: ' + str(picks))
+    check(pg.locator('.car .pc-t', has_text='Our pick').count() == 0, 'and no second "Our pick" as a title')
+    tap(pg, pg.locator('.car [data-prop="plx2"] .pc-change'))
+    pg.wait_for_selector('[data-edit-sheet]')
+    pg.locator('.es-list li[data-leg="Kyoto"] button[aria-label^="One more night"]').click()
+    tap(pg, '.es-foot .btn')
+    pg.wait_for_timeout(1500)
+    foc = pg.locator('.car .pcard.focus')
+    mine = foc.get_attribute('data-prop') if foc.count() else ''
+    by = docs().get('props/' + (mine or 'x'), {}).get('by')
+    check(by == SAM and mine not in ('plx1', 'plx2'), 'after Suggest this the carousel is on the new card: ' + str(mine))
+    vis = pg.evaluate("() => { const c = document.querySelector('.car').getBoundingClientRect(), f = document.querySelector('.car .pcard.focus').getBoundingClientRect(); return f.left >= c.left - 2 && f.right <= c.right + 2 }")
+    check(vis, 'and it is the one in view')
+    finish(pg, 'r3-carousel')
+
+
+# ---------------------------------------------------------------- A-F: save a spot, photos, stays, the tab bar, When, Chat
+AIRBNB = """Reservation confirmed
+You're going to Tokyo!
+Shibuya Loft Apartment
+Check-in
+Tue, Apr 6
+4:00 PM
+Checkout
+Fri, Apr 9
+11:00 AM
+Address
+2-1 Dogenzaka, Shibuya-ku, Tokyo
+Confirmation code
+HMXYZ98765
+Total (USD) $612.40
+https://www.airbnb.com/rooms/555"""
+
+
+def batch_af(b, w):
+    tag = str(w)
+    print(f'\n== A-F at {w}px ==')
+    # D. the tab bar: Trip · Days · (+) · Wallet · Chat
+    reset(planned(extra={'decisions/q01': {'q': 'When are we going?', 'a': '', 'order': 10}, 'decisions/q03': {'q': 'What’s our budget each?', 'a': '$3k', 'order': 30}}))
+    pg = open6(b, w)
+    if w < 700:
+        boxes = [pg.locator(sel).bounding_box() for sel in ('.tab.t0', '.tab.t1', '.tab-plus', '.tab.t2', '.tab.t3')]
+        labels = [pg.locator(f'.tab.t{i} .tab-l').inner_text() for i in range(4)]
+        check(labels == ['Trip', 'Days', 'Wallet', 'Chat'], 'tabs: ' + str(labels))
+        xs = [round(x['x'] + x['width'] / 2) for x in boxes]
+        check(xs == sorted(xs) and abs(xs[2] - w / 2) <= 1, f'Trip · Days · (+) · Wallet · Chat, the + exactly centred: {xs}')
+        ws = [round(boxes[i]['width']) for i in (0, 1, 3, 4)]
+        check(max(ws) - min(ws) <= 1, 'equal widths: ' + str(ws))
+        shot(pg, f'af-tabbar-{tag}')
+
+    # A. save a spot: suggestions, a preview, the nearest stop, nothing written until Save
+    tap(pg, '.tab-plus')
+    pg.locator('.capture input').first.fill('Fushimi')
+    pg.wait_for_selector('[data-sp-sug] .ps-row', timeout=5000)
+    tap(pg, pg.locator('[data-sp-sug] .ps-row', has_text='Fushimi Inari'))
+    pg.wait_for_selector('[data-spot-preview]')
+    pv = pg.locator('[data-spot-preview]').inner_text()
+    check('Fushimi Inari Taisha' in pv and 'Website' in pv and 'Google Maps' in pv and pg.locator('[data-spot-preview] img').count() == 1, 'the preview: name, photo, links')
+    check(re.search(r'Near Kyoto · \d+ km', pv) is not None, 'with the nearest stop: ' + (pg.locator('[data-near]').inner_text() if pg.locator('[data-near]').count() else '?'))
+    check(not any(k.startswith('places/') for k in docs()), 'nothing is saved before Save')
+    tap(pg, '[data-spot-preview] [data-save]')
+    pl = wait_doc('places/x', lambda x: True, timeout=0.5)
+    pl = next((v for k, v in docs().items() if k.startswith('places/') and v.get('name') == 'Fushimi Inari Taisha'), {})
+    for _ in range(20):
+        if pl: break
+        pg.wait_for_timeout(150); pl = next((v for k, v in docs().items() if k.startswith('places/') and v.get('name') == 'Fushimi Inari Taisha'), {})
+    check(pl.get('city') == 'Kyoto' and pl.get('placeId') == 'poi_fushimi' and pl.get('website') and pl.get('mapsUrl') and 'lat' in pl, 'saved to Kyoto with placeId, lat/lng, website and Maps link: ' + str({k: pl.get(k) for k in ('city', 'placeId', 'website')}))
+    if w < 700:
+        shot(pg, f'af-saved-{tag}')
+    # far from every stop
+    tap(pg, '.tab-plus')
+    pg.locator('.capture input').first.fill('hike Mount Fuji')
+    pg.wait_for_selector('[data-sp-sug] .ps-row', timeout=5000)
+    tap(pg, pg.locator('[data-sp-sug] .ps-row', has_text='Mount Fuji'))
+    pg.wait_for_selector('[data-far]')
+    far = pg.locator('[data-far]').inner_text()
+    check('Not near any stop on your route. Closest: Tokyo' in far, 'far away, said calmly: ' + far.splitlines()[0])
+    check('Add as a day trip from Tokyo' in far and 'Add Fujinomiya as a stop' in far and 'Save to Somewhere in' in far, 'with three ways to keep it')
+    check('Japan’s highest mountain' in pg.locator('[data-spot-preview]').inner_text(), 'and the summary from Google')
+    if w < 700:
+        shot(pg, f'af-far-{tag}')
+    tap(pg, pg.locator('[data-far] .btn', has_text='Add Fujinomiya as a stop'))
+    pr = None
+    for _ in range(25):
+        pr = next((v for k, v in docs().items() if k.startswith('props/') and v.get('dec') == 'route' and any(l.get('name') == 'Fujinomiya' for l in v.get('payload', {}).get('legs', []))), None)
+        if pr: break
+        pg.wait_for_timeout(150)
+    check(pr is not None and pr.get('by') == SAM, 'a route card with Fujinomiya added, for Alex to say yes to')
+    fuji = next((v for k, v in docs().items() if k.startswith('places/') and v.get('name') == 'Mount Fuji'), {})
+    check(fuji.get('city') == 'Fujinomiya' and fuji.get('summary'), 'and Mount Fuji saved there, with its summary')
+    finish(pg, 'af-spot')
+
+    # B. photos on spot cards: a spot without a placeId gets one, once; tap for the detail sheet
+    d = planned(extra={'places/old1': {'name': 'Kinkaku-ji', 'city': 'Kyoto', 'type': 'Historic', 'status': 'Idea', 'by': ALEX, 'votes': {ALEX: 'yes'}, 'order': 10}})
+    reset(d)
+    pg = open6(b, w, hash_='#d/spots/kyoto')
+    pg.wait_for_selector('.dcard.front .sphoto.on img', timeout=8000)
+    check(True, 'the vote deck shows a photo')
+    check(pg.locator('.dcard.front .ph-by').count() == 1 and 'Photo:' in pg.locator('.dcard.front .ph-by').inner_text(), 'credited to its author')
+    o = wait_doc('places/old1', lambda x: x.get('placeId'), timeout=5)
+    check(bool(o.get('placeId')), 'an old spot gets its placeId, found once: ' + str(o.get('placeId')))
+    check(not any('url' in str(v.get('photo', '')) for k, v in docs().items() if k.startswith('places/')), 'no photo URL is stored')
+    if w < 700:
+        shot(pg, f'af-deck-{tag}')
+    pg.locator('.dcard.front .sphoto-b').evaluate('el => el.click()')
+    pg.wait_for_selector('[data-spot-sheet]')
+    check('Google Maps and reviews' in pg.locator('[data-spot-sheet]').inner_text(), 'tapping the photo opens the detail sheet')
+    tap(pg, '[data-more-photos]')
+    pg.wait_for_selector('.sp-more img')
+    check(pg.locator('.sp-more img').count() >= 1, 'with more photos on tap')
+    finish(pg, 'af-photos')
+
+    # C. stays: Hotel or Airbnb, and Add your booking from a pasted confirmation
+    reset(planned())
+    pg = open6(b, w, hash_='#d/stays/tokyo')
+    if pg.locator('.row6 .link', has_text='Skip to places').count():
+        tap(pg, pg.locator('.row6 .link', has_text='Skip to places'))
+    pg.wait_for_selector('[data-stay-kind]')
+    tap(pg, pg.locator('[data-stay-kind] button', has_text='Airbnb'))
+    href = pg.locator('[data-airbnb]').get_attribute('href')
+    check('airbnb.com/s/' in href and 'checkin=2027-04-06' in href and 'adults=' in href, 'Airbnb: a link with the dates and guests: ' + href)
+    tap(pg, '[data-add-booking]')
+    pg.wait_for_selector('[data-booking-sheet]')
+    pg.locator('[data-booking-sheet] textarea').fill(AIRBNB)
+    pg.wait_for_timeout(200)
+    vals = {n: pg.locator(f'[data-booking-sheet] input[name="{n}"]').input_value() for n in ('bname', 'bfrom', 'bto', 'bamount', 'bcur', 'bcode', 'btime', 'burl')}
+    check(vals['bfrom'] == '2027-04-06' and vals['bto'] == '2027-04-09' and vals['bcode'] == 'HMXYZ98765' and vals['bamount'] == '612.4' and vals['bcur'] == 'USD' and vals['btime'] == '4:00 PM', 'the paste fills in what it can: ' + str(vals))
+    pg.locator('[data-booking-sheet] input[name="bname"]').fill('Shibuya Loft Apartment')
+    if w < 700:
+        shot(pg, f'af-paste-{tag}')
+    tap(pg, '[data-booking-sheet] .btn.pri')
+    bk = wait_doc('bookings/lodging-tokyo', lambda x: x.get('status') == 'booked', timeout=5)
+    check(bk.get('name') == 'Shibuya Loft Apartment' and bk.get('code') == 'HMXYZ98765' and bk.get('kind') == 'airbnb' and bk.get('cost') == 612.4, 'saved as booked: ' + str({k: bk.get(k) for k in ('name', 'code', 'kind', 'cost')}))
+    dl = wait_doc('decisions/stay:tokyo', lambda x: (x.get('lock') or {}).get('prop'), timeout=5)
+    check(bool((dl.get('lock') or {}).get('prop')), 'and it is the stay for Tokyo now')
+    pg.wait_for_selector('[data-panel="stays"] [data-booked-stay]', timeout=5000)
+    check('HMXYZ98765' in pg.locator('[data-panel="stays"] [data-booked-stay]').inner_text(), 'a booked stay card on the stop')
+    if w < 700:
+        shot(pg, f'af-booked-{tag}')
+    tap(pg, '.tab.t2')
+    pg.wait_for_selector('[data-wallet-stays] [data-booked-stay]', timeout=5000)
+    check('Shibuya Loft Apartment' in pg.locator('[data-wallet-stays]').inner_text(), 'and in Wallet')
+    finish(pg, 'af-stays')
+
+    # E. When: your own pick first, our season ideas only on Suggestions
+    reset(fresh(when=False))
+    pg = open6(b, w, hash_='#d/when')
+    pg.wait_for_selector('[data-when-pick]')
+    pg.wait_for_timeout(800)
+    first = pg.locator('[data-panel="when"] > *:not(.drift)').evaluate_all('els => els.map(e => e.matches("[data-when-pick]") ? "pick" : e.className)')
+    check(pg.locator('[data-panel="when"] .pcard.planner').count() == 0, 'no season cards until you ask')
+    check(first.index('pick') <= 1, 'the month and nights picker is the top option: ' + str(first[:3]))
+    tap(pg, '[data-suggestions]')
+    pg.wait_for_selector('[data-panel="when"] .pcard.planner')
+    check(pg.locator('[data-panel="when"] .pcard.planner').count() >= 1, 'Suggestions shows them')
+    if w < 700:
+        shot(pg, f'af-when-{tag}')
+    finish(pg, 'af-when')
+
+    # F. Chat: messages, @mentions, polls, live; seeded questions nobody answered stay hidden
+    reset(planned(extra={'decisions/q01': {'q': 'When are we going?', 'a': '', 'order': 10}, 'decisions/q03': {'q': 'What’s our budget each?', 'a': '$3k', 'order': 30}}))
+    sam = open6(b, w); alex = open6(b, w, me=ALEX)
+    tap(sam, '.tabbar a[href="#chat"]'); tap(alex, '.tabbar a[href="#chat"]')
+    sam.wait_for_selector('[data-chat]'); alex.wait_for_selector('[data-chat]')
+    t = sam.locator('[data-chat]').inner_text()
+    check('What’s our budget each?' in t and '$3k' in t, 'an answered question shows as a past poll')
+    check('When are we going?' not in t, 'a seeded question nobody answered stays hidden (not deleted): ' + str('decisions/q01' in docs()))
+    check(sam.locator('.t6-foot', has_text='open question').count() == 0, 'no "open questions" link anywhere')
+    sam.locator('[data-chat-input]').fill('Ramen night in Osaka? @Al')
+    check(sam.locator('.cat .chip', has_text='@Alex').count() == 1, 'typing @ offers Alex')
+    tap(sam, sam.locator('.cat .chip', has_text='@Alex'))
+    tap(sam, '.cin .btn.pri')
+    m = None
+    for _ in range(25):
+        m = next((v for k, v in docs().items() if k.startswith('chat/') and 'Ramen' in v.get('text', '')), None)
+        if m: break
+        sam.wait_for_timeout(150)
+    check(m is not None and m.get('mentions') == [ALEX], 'the message is saved with the mention: ' + str(m and m.get('text')))
+    alex.wait_for_selector('.cmsg-t:has-text("Ramen night")', timeout=8000)
+    check(alex.locator('.cmsg-t .mention').count() >= 1, 'Alex sees it live, with the mention in bold')
+    tap(sam, '[data-poll-open]')
+    sam.locator('[data-poll-form] input').nth(0).fill('Hakone: ryokan or hotel?')
+    sam.locator('[data-poll-form] input').nth(1).fill('Ryokan')
+    sam.locator('[data-poll-form] input').nth(2).fill('Hotel')
+    sam.locator('[data-poll-form] select').select_option('stays')
+    tap(sam, '[data-poll-form] .btn.pri')
+    alex.wait_for_selector('.cpoll .poll-o:has-text("Ryokan")', timeout=8000)
+    tap(alex, alex.locator('.cpoll .poll-o', has_text='Ryokan'))
+    q = None
+    for _ in range(25):
+        q = next((v for k, v in docs().items() if k.startswith('decisions/q') and v.get('q') == 'Hakone: ryokan or hotel?'), None)
+        if q and (q.get('votes') or {}).get(ALEX) == 0: break
+        alex.wait_for_timeout(150)
+    check(q is not None and q.get('dec') == 'stays' and (q.get('votes') or {}).get(ALEX) == 0, 'a poll in chat, linked to Stays, with live votes')
+    sam.wait_for_selector('.cpoll .poll-o.on, .cpoll .avatar', timeout=6000)
+    if w < 700:
+        shot(sam, f'af-chat-{tag}')
+    finish(alex, 'af-chat-alex'); finish(sam, 'af-chat')
+
+
+# ---------------------------------------------------------------- the benchmark list: ADOPT 1-10, CUT, review checks
+def bench(b, w):
+    tag = str(w)
+    print(f'\n== benchmark adopt and cut at {w}px ==')
+    d = planned(extra={'places/k1': {'name': 'Kinkaku-ji', 'city': 'Kyoto', 'type': 'Historic', 'status': 'Idea', 'by': ALEX, 'votes': {ALEX: 'yes'}, 'order': 10, 'placeId': 'poi_fushimi'}})
+    reset(d)
+    pg = open6(b, w, hash_='#d/route')
+    # CUT: rail holds decisions only, no footer, one verb on a locked card
+    steps = pg.locator('.rail .chip6').evaluate_all('els => els.map(e => e.dataset.step)')
+    check('days' not in steps and 'book' not in steps, 'the rail holds decisions only: ' + str(steps))
+    check(pg.locator('.t6-foot').count() == 0, 'no footer line under the panel')
+    check(pg.locator('[data-prop="r1"] .pc-reopen').count() == 0 and pg.locator('[data-prop="r1"] .pc-change').count() == 1, 'a locked card has one verb: Change it')
+    check(pg.locator('.tabbar .tab:not(.tab-set)').count() == 4 and pg.locator('.tabbar .tab-plus').count() == 1, 'five items in the bottom bar, no More menu')
+    # ADOPT 8: proposals and locks live in Chat; a card's comment button opens Chat at that card
+    tap(pg, pg.locator('[data-prop="r1"] .pc-talk'))
+    pg.wait_for_selector('[data-chat] [data-chat-card="r1"]', timeout=6000)
+    check(pg.locator('[data-chat] [data-sys]', has_text='locked in').count() >= 1, 'locks show as grey lines in Chat')
+    check(pg.locator('[data-chat] [data-chat-card="r1"] .pcard').count() == 1, 'the card is in Chat, and the comment button opened it there')
+    # ADOPT 9: paste a Google Maps link into (+)
+    tap(pg, '.tab-plus')
+    pg.locator('.capture input').first.fill('https://www.google.com/maps/place/Tokyo+Skytree/@35.71,139.81,17z')
+    pg.wait_for_selector('[data-spot-preview]', timeout=6000)
+    check('Near Tokyo' in pg.locator('[data-spot-preview]').inner_text() and docs() and not any(k.startswith('places/') and v.get('city') == 'Tokyo' and v.get('by') == SAM for k, v in docs().items()), 'a Google Maps link goes straight to the preview (one Text Search), near Tokyo, nothing saved yet')
+    # ADOPT 1: Saved to Tokyo · View in Days · Undo, and you stay where you were
+    tap(pg, '[data-spot-preview] [data-save]')
+    pg.wait_for_selector('.toast', timeout=4000)
+    t = pg.locator('.toast').last.inner_text()
+    check('Saved to Tokyo' in t and 'View in Days' in t and 'Undo' in t, 'the save toast: ' + ' '.join(t.split()))
+    check(pg.locator('[data-chat]').count() == 1, 'and you stay where you saved from')
+    tap(pg, pg.locator('.toast button', has_text='Undo'))
+    pg.wait_for_timeout(800)
+    check(not any(v.get('name') == 'Tokyo Skytree' for k, v in docs().items() if k.startswith('places/')), 'Undo deletes the spot')
+    # a Booking link becomes a stay card on a stop
+    tap(pg, '.tab-plus')
+    pg.locator('.capture input').first.fill('https://www.booking.com/hotel/jp/hotel-kanra-kyoto.html')
+    pg.wait_for_selector('[data-pasted-stay]')
+    tap(pg, pg.locator('[data-pasted-stay] .chip', has_text='Kyoto'))
+    tap(pg, '[data-pasted-stay] .btn.pri')
+    pr = None
+    for _ in range(20):
+        pr = next((v for k, v in docs().items() if k.startswith('props/') and v.get('dec') == 'stay:kyoto'), None)
+        if pr: break
+        pg.wait_for_timeout(150)
+    check(pr is not None and pr['payload'].get('name') == 'Hotel Kanra Kyoto' and 'booking.com' in pr['payload'].get('url', ''), 'a Booking link becomes a stay card for Kyoto: ' + str(pr and pr['payload'].get('name')))
+    finish(pg, 'bench-a')
+
+    # Spots: one counter. Days: no second stay decision, no second Save a spot. Wallet: no form controls.
+    pg = open6(b, w, hash_='#d/spots/kyoto')
+    check(re.match(r'^\d+ left in Kyoto$', pg.locator('[data-spots-sum]').inner_text().strip()) is not None, 'Spots: one counter: ' + pg.locator('[data-spots-sum]').inner_text())
+    tap(pg, '.tabbar a[href="#days"]'); pg.wait_for_selector('[data-spots]')
+    check('Where are you sleeping?' not in pg.locator('.canvas').inner_text() and pg.locator('[data-spots] .btn', has_text='Save a spot').count() == 0, 'Days: no stay question, no second Save a spot')
+    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist6')
+    check(pg.locator('.blist6 select, .blist6 input').count() == 0, 'Wallet: no selects or bare inputs in the list')
+    check(pg.locator('.blist6 .bsteps').count() >= 1 and 'To book' in pg.locator('.blist6 .bsteps').first.inner_text(), 'each booking has a status line')
+    row = pg.locator('.brow6', has=pg.locator('[data-advance]')).first
+    key = row.get_attribute('data-key')
+    tap(pg, row.locator('[data-advance]'))
+    check(wait_doc('bookings/' + key, lambda x: x.get('owner') == SAM).get('owner') == SAM, 'one button moves it on: I’ll book it')
+    if w < 700:
+        shot(pg, f'bench-wallet-{tag}')
+    # ADOPT 10: offline Wallet shows codes and says so; writes wait
+    pg.context.set_offline(True)
+    pg.evaluate("window.dispatchEvent(new Event('offline'))")
+    pg.wait_for_selector('[data-offline-line]', timeout=6000)
+    check('Offline' in pg.locator('[data-offline-line]').inner_text(), 'offline: ' + pg.locator('[data-offline-line]').inner_text())
+    pg.context.set_offline(False)
+    finish(pg, 'bench-b')
+
+    # ADOPT 7: from 48h before the first flight, the trip opens on Today with one Plan chip
+    start = (datetime.date.today() + datetime.timedelta(days=1)).isoformat(); end = (datetime.date.today() + datetime.timedelta(days=11)).isoformat()
+    d = planned(dates=False, extra={'flights/f1': {'from': 'SFO', 'to': 'HND', 'date': start, 'departTime': '11:05', 'airline': 'ANA', 'number': 'NH7', 'code': 'QX7P2L', 'bookedBy': SAM, 'order': 0}})
+    d['trip/main'].update({'start': start, 'end': end, 'length': 'dates'})
+    d['props/d1'] = {'dec': 'dates', 'by': SAM, 'at': 7, 'payload': {'start': start, 'end': end}, 'in': {SAM: 7, ALEX: 8}}
+    d['decisions/dates'] = {'q': 'Which dates exactly?', 'a': 'x', 'order': 902, 'by': ALEX, 'at': 8, 'lock': {'prop': 'd1', 'at': 8, 'by': ALEX, 'method': 'all'}}
+    reset(d)
+    pg = open6(b, w)
+    check(step(pg) == 'today', 'a day before the flight, the trip opens on Today: ' + str(step(pg)))
+    check(pg.locator('.chip6[data-step="plan"]').count() == 1 and pg.locator('.rail .chip6').count() == 2, 'the rail folds to Today and one Plan chip')
+    check('QX7P2L' in pg.locator('[data-next-flight]').inner_text(), 'with the next flight and its code')
+    if w < 700:
+        shot(pg, f'bench-today-{tag}')
+    tap(pg, '.chip6[data-step="plan"]')
+    check(pg.locator('.rail .chip6[data-step="route"]').count() == 1, 'planning is one tap away')
+    finish(pg, 'bench-today')
+
+    # ADOPT 3: the stay link-out says what it fills in
+    reset(planned())
+    pg = open6(b, w, hash_='#d/stays/tokyo')
+    if pg.locator('.row6 .link', has_text='Skip to places').count():
+        tap(pg, pg.locator('.row6 .link', has_text='Skip to places'))
+    pg.wait_for_selector('[data-handoff]')
+    h = pg.locator('[data-handoff]').inner_text()
+    check('Tokyo' in h and 'Apr 6 to Apr 9' in h.replace('Apr 6 to Apr 9', 'Apr 6 to Apr 9') and 'guests' in h and 'prices may differ' in h, 'the link-out says what is prefilled: ' + h)
+    finish(pg, 'bench-stays')
+
+# ---------------------------------------------------------------- the live trip, as it is today (v6.4 final review)
+def ship(b, w):
+    """The real trip's snapshot: nothing is written on load, a vote can only be taken back on purpose, and the
+    carried-over data reads sensibly (no ages from 1970, no repeated no-dates line)."""
+    import copy, json, os
+    tag = str(w)
+    print(f'\n== the live trip, final review at {w}px ==')
+    live = json.load(open(os.path.join(ROOT, 'tests/fixtures/live-v2.json')))
+    live['config/maps'] = {'apiKey': 'test-maps-key'}
+    live['places/p02']['votes'] = {SAM: 'yes'}; live['places/p04']['votes'] = {SAM: 'pass'}
+    reset(copy.deepcopy(live))
+    writes = lambda: [l for l in log() if l.get('fn') in ('put_doc', 'delete_doc')]
+    pg = open_page(b, w, height=664 if w < 700 else None); PUMP.append(pg)
+    pg.wait_for_selector('.trip6', timeout=15000); pg.wait_for_timeout(2500)
+    check(writes() == [] and docs() == live, 'opening the live trip writes nothing: ' + str(writes()))
+    check(not re.search(r'\d{3,}d\b', pg.locator('[data-panel]').first.inner_text()), 'a carried-over card shows no age counted from 1970')
+    # the swipe deck: answering the same way keeps the vote, and never clears it
+    go_step(pg, 'spots')
+    front = pg.locator('.dcard.front').get_attribute('data-id')
+    rpc('put_doc', 'places/' + front, {'votes': {SAM: 'yes'}}, by=SAM); pg.wait_for_timeout(700)
+    n0 = len(writes())
+    tap(pg, '.dbtn.yes'); pg.wait_for_timeout(600)
+    check(docs()['places/' + front]['votes'].get(SAM) == 'yes' and len([x for x in writes()[n0:] if x['path'] == 'places/' + front and x['mode'] == 'update']) == 0, 'deck: Yes on a spot you already said yes to keeps the yes (no write)')
+    front = pg.locator('.dcard.front').get_attribute('data-id')
+    rpc('put_doc', 'places/' + front, {'votes': {SAM: 'pass'}}, by=SAM); pg.wait_for_timeout(700)
+    pg.locator('.dcard.front').scroll_into_view_if_needed(); box = pg.locator('.dcard.front .dcard-b').bounding_box()
+    cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    pg.mouse.move(cx, cy); pg.mouse.down(); pg.mouse.move(cx - 70, cy, steps=4); pg.mouse.move(cx - 170, cy, steps=4); pg.mouse.up()
+    pg.wait_for_timeout(700)
+    check(docs()['places/' + front]['votes'].get(SAM) == 'pass' and pg.locator('.dcard.front').get_attribute('data-id') != front, 'deck: swiping left on a spot you already passed keeps the pass')
+    # the Spots list: tapping your own answer keeps it; taking it back is a named action with an Undo
+    tap(pg, '.tabbar a[href="#days"]'); pg.wait_for_selector('[data-spots]')
+    check(pg.locator('.btn.pri:visible').count() == 1, 'Days: one filled button: ' + str(pg.locator('.btn.pri:visible').all_inner_texts()))
+    tap(pg, '.spots-main'); pg.wait_for_selector('.sheet .prow[data-id="p02"]')
+    for pid, v in (('p02', 'yes'), ('p04', 'pass')):
+        tap(pg, f'.sheet .prow[data-id="{pid}"] .seg button.{v}'); pg.wait_for_timeout(400)
+        check(docs()['places/' + pid]['votes'].get(SAM) == v, f'list: tapping your own {v} again keeps it')
+    tap(pg, '.sheet .prow[data-id="p02"] .seg button.maybe')
+    check(wait_doc('places/p02', lambda x: x['votes'].get(SAM) == 'maybe')['votes'].get(SAM) == 'maybe', 'list: a different answer changes the vote')
+    tap(pg, '.sheet .prow[data-id="p02"] .prow-name'); tap(pg, '.sheet .prow[data-id="p02"] .menu .icon-btn')
+    tap(pg, pg.locator('.sheet .prow[data-id="p02"] .menu-pop button', has_text='Take back my vote'))
+    check(not wait_doc('places/p02', lambda x: not x['votes'].get(SAM))['votes'].get(SAM), 'list: Take back my vote clears it, on purpose')
+    tap(pg, pg.locator('.toast button', has_text='Undo'))
+    check(wait_doc('places/p02', lambda x: x['votes'].get(SAM) == 'maybe')['votes'].get(SAM) == 'maybe', 'and Undo puts it back')
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+    # Wallet with no dates: one line about dates, not one per row
+    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist6')
+    wl = pg.locator('.blist6').inner_text()
+    check('Set your dates' not in wl and wl.count('Pick dates to see deadlines') == 1 and pg.locator('.blist6 .brow6').count() >= 5, 'Wallet, no dates yet: one "Pick dates to see deadlines", no line repeated per row')
+    # Chat: an answered question from before chat existed has no date from 1969
+    tap(pg, '.tabbar a[href="#chat"]'); pg.wait_for_selector('[data-chat]')
+    check(pg.locator('[data-past-poll]').count() == 2 and pg.locator('.cday').count() == 0, 'Chat: old answered questions show without a made-up date')
+    if w < 700:
+        shot(pg, f'ship-chat-{tag}')
+    # the service worker keeps the whole shell from the first visit, so the app opens with no connection
+    pg.evaluate("navigator.serviceWorker.ready"); pg.wait_for_timeout(1200)
+    kept = pg.evaluate("(async () => { const out = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) out.push(k + ' ' + new URL(r.url).pathname); return out })()")
+    check(any(x.endswith('.js') and '/assets/' in x for x in kept) and any(x.endswith('.css') for x in kept) and all(x.startswith('trip-planner-shell-') for x in kept), 'first visit: page, script and styles are kept for offline: ' + str(len(kept)) + ' files')
+    pg.context.set_offline(True); offline(True)
+    try:
+        pg.reload(); pg.wait_for_selector('.tabbar', timeout=10000)
+        tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('[data-offline-line]', timeout=6000)
+        check(pg.locator('.blist6 .brow6').count() >= 5, 'reloaded with no connection: the app opens and Wallet shows the saved trip')
+    except Exception as e:
+        check(False, 'reloaded with no connection: ' + str(e).splitlines()[0][:160])
+    finally:
+        offline(False); pg.context.set_offline(False)
+    pg.errors[:] = [e for e in pg.errors if 'offline' not in e.lower() and 'fetch' not in e.lower() and 'network' not in e.lower()]
+    finish(pg, 'ship')
+
+
+SCENARIOS = [decide, solo, resume, flights_stays, migrate, spots_wallet, start, invite, reduced, review, final, round3, batch_af, bench, ship]
 
 if __name__ == '__main__':
     start_server()

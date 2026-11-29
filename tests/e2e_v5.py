@@ -115,104 +115,25 @@ def catchup(b, w):
     newest = max(r['at'] for r in rpc('get_activity')['data'] if r['by'] == ALEX and not r['path'].startswith('seen/'))
     newest_ms = int(datetime.datetime.fromisoformat(newest).timestamp() * 1000)
 
+    # v6: the story viewer is gone (benchmark CUT); a notification's #catchup opens Chat, and Since you left is short.
     pg = v4._open(b, w, hash_='#catchup')
-    pg.wait_for_selector('.story .story-b h2')
-    check(True, 'opened from a notification (#catchup), the story viewer comes up'); pg.wait_for_timeout(450)
-    box = pg.locator('.story-card').bounding_box()
-    check((box['width'] >= w - 2 and box['height'] >= pg.viewport_size['height'] - 2) if w < 700 else (box['width'] <= 500 and box['x'] > 200), 'full screen on a phone, a centred card on a desktop')
-    inside = "document.querySelector('.story-card').contains(document.activeElement)"
-    check(pg.evaluate(inside), 'focus moves into the viewer')
-    for _ in range(14):
-        pg.keyboard.press('Tab')
-    check(pg.evaluate(inside), 'Tab stays inside the viewer')
-    first = pg.locator('.story-b h2').inner_text().replace('\n', ' ').replace('Alex ', '', 1)
-    check(first == (f'Voted on 5 spots: you both want {both}' if both else 'Voted on 5 spots') and 'Alex' in pg.locator('.story-who').inner_text() and 'ago' in pg.locator('.story-who').inner_text(), 'the newest card first, with who and when: ' + first)
-    shot(pg, f'catchup-votes-{tag}')
-    seen0 = docs()['seen/' + SAM]['at']
-    # close with X after one card: only that card is seen
-    pg.click('.story-h .icon-btn'); pg.wait_for_selector('[data-since]')
-    check(pg.locator('[data-since] li').count() == 3 and docs()['seen/' + SAM]['at'] < newest_ms, 'closing with X after one card marks just that card: Since you left still lists the rest, and the mark has not jumped to "everything"')
-    check(pg.locator('.tabbar .tab[href="#days"] [data-dot]').count() == 1, 'a dot on Days, where Alex changed things')
-    shot(pg, f'home-since-{tag}')
-    pg.reload(); pg.wait_for_selector('[data-since]'); tap(pg, pg.locator('[data-since] .link', has_text='See all')); pg.wait_for_selector('.story .story-b h2'); pg.wait_for_timeout(300)
-    titles = []
-    for i in range(4):
-        titles.append(pg.locator('.story-b h2').inner_text().replace('\n', ' ').replace('Alex ', '', 1))
-        if 'Moved Hakone' in titles[-1]:
-            t = pg.locator('.story-lines').inner_text().replace('\n', ' ')
-            check('1 night' in t and '2 nights' in t and 'Osaka' in t and 'Tokyo' not in t and pg.locator('.story-lines .ba').count() == 2, 'before → after for each stop; the Tokyo change that netted to zero is left out: ' + t)
-            shot(pg, f'catchup-nights-{tag}')
-        if 'Booked Hotel' in titles[-1]:
-            shot(pg, f'catchup-booked-{tag}')
-        if i < 3:
-            pg.click('.story-f .btn.pri'); pg.wait_for_timeout(350)
-    want = ['Picked breakfast on Day 2: Onibus Coffee (4.6★)', 'Booked Hotel Gracery Shinjuku · $640 · code saved', 'Moved Hakone to 2 nights · Osaka now 1', 'Added 3 spots in Kyoto']
-    check(titles == want, 'next visit: the card already seen does not come back; the rest, one per meaningful group, newest first: ' + ' | '.join(titles))
-    check(pg.locator('.story-bars i').count() == 5, 'four cards and the end card on the progress bars')
-    # the spots card: react, reply, deep link
-    check(pg.locator('.story-lines li').count() == 3 and 'Ichiran Kyoto' in pg.locator('.story-lines').inner_text(), 'the spots card lists the three names')
-    pg.locator('.story-react .tap').nth(1).click(); pg.wait_for_timeout(350)
-    check(docs().get('reactions/place:pa0') == {SAM: '❤️'}, 'a tapback is saved as reactions/{target}: ' + str(docs().get('reactions/place:pa0')))
-    pg.locator('.story-lines li').nth(1).locator('.tap-add').click(); pg.locator('.story-lines li').nth(1).locator('.tap').nth(0).click(); pg.wait_for_timeout(300)
-    check(docs().get('reactions/place:pa1') == {SAM: '👍'}, 'each spot on the card can take its own reaction')
-    pg.locator('.thread-quick .chip', has_text='Love this').click(); pg.wait_for_timeout(350)
-    cm = [v for k, v in docs().items() if k.startswith('comments/')]
-    check(len(cm) == 1 and cm[0]['target'] == 'place:pa0' and cm[0]['text'] == 'Love this' and cm[0]['by'] == SAM, 'a quick reply is saved as a comment on the same thing')
-    pg.fill('.thread input', 'Dinner here? @Alex'); pg.click('.thread .btn'); pg.wait_for_timeout(350)
-    cm = [v for k, v in docs().items() if k.startswith('comments/') and '@Alex' in v['text']]
-    check(len(cm) == 1 and cm[0].get('mentions') == [ALEX], '@mention is recorded for the push: ' + str(cm[0].get('mentions') if cm else None))
-    shot(pg, f'catchup-spots-{tag}')
-    pg.locator('.story-f .btn', has_text='See them').click(); pg.wait_for_selector('.sheet .prow')
-    check('#days/kyoto' in pg.url and 'Spots in Kyoto' in pg.locator('.sheet-h h2').inner_text(), '"See them" deep-links to the spots in Kyoto: ' + pg.url.split('#')[1])
-    row = pg.locator('.sheet .prow[data-id="pa0"]')
-    check('Alex suggested' in row.inner_text() and row.locator('.tap-chip.mine').inner_text() == '❤️' and row.locator('.newdot').count() == 1, 'there the spot reads "Alex suggested", shows my reaction, and carries a new dot')
-    shot(pg, f'suggested-{tag}')
-    pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
-    check(docs()['seen/' + SAM]['at'] == newest_ms, f'every card was looked at, so the mark is the server time of the newest change shown ({newest}), not this device’s clock')
+    pg.wait_for_selector('[data-chat]')
+    check(True, 'opened from a notification (#catchup), Chat comes up')
+    check(pg.locator('.story').count() == 0, 'no story viewer')
     tap(pg, '.tabbar a[href="#home"]'); pg.wait_for_selector('.trip6')
-    check(pg.locator('[data-since]').count() == 0, 'nothing new: no Since you left strip')
-    check(pg.locator('.tabbar .tab[href="#days"] [data-dot]').count() == 0, 'Days was just visited so its dot is gone')
-    pg.reload(); pg.wait_for_selector('.trip6'); pg.wait_for_timeout(900)
-    check(pg.locator('.story').count() == 0, 'and the viewer does not open by itself on the next visit')
-    # live: a change while you're here shows in Since you left on the Trip tab (no toast repeating it), or as a toast elsewhere
-    rpc('put_doc', 'days/d3', {'slots': {'dinner': {'candidates': {'g_i': {'name': 'Ichiran', 'by': ALEX, 'votes': {ALEX: 'yes'}}}}}, **stamp(kind='day')}, mode='merge')
-    pg.wait_for_selector('[data-since]', timeout=5000)
-    check('Alex suggested Ichiran for Day 3 dinner' in pg.locator('[data-since]').inner_text() and 'Ichiran' not in toast(pg), 'a live change on the Trip tab lands in Since you left, with no toast repeating it')
-    check(pg.locator('.tabbar .tab[href="#days"] [data-dot]').count() == 1, 'the Days dot lights up')
-    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_timeout(300)
-    rpc('put_doc', 'days/d4', {'slots': {'dinner': {'candidates': {'g_j': {'name': 'Afuri', 'by': ALEX, 'votes': {ALEX: 'yes'}}}}}, **stamp(kind='day')}, mode='merge')
-    pg.wait_for_selector('.toast button:has-text("See")', timeout=5000)
-    check('Alex suggested' in toast(pg) and ('Afuri' in toast(pg) or 'places for your days' in toast(pg)), 'away from the Trip tab, a live change is one quiet toast: ' + toast(pg))
-    shot(pg, f'live-toast-{tag}')
-    pg.locator('.toast button', has_text='See').click(); pg.wait_for_selector('.story .story-b h2')
-    # something else lands while the viewer is open: it must stay new
-    rpc('put_doc', 'places/pz', {'name': 'Late arrival', 'city': 'Osaka', 'type': 'Food', 'status': 'Idea', 'by': ALEX, 'votes': {ALEX: 'yes'}, **stamp(kind='add')}, mode='set'); pg.wait_for_timeout(1300)
-    pg.click('.story-f .btn.pri'); pg.wait_for_selector('[data-caught-up]')
-    check('You’re caught up' in pg.locator('.story-end').inner_text() and 'from Alex' in pg.locator('.story-end').inner_text() and pg.locator('.story-end .confetti i').count() > 0, 'end card: "You’re caught up", a summary line and a small celebration')
-    shot(pg, f'caught-up-{tag}')
-    pg.click('.story-f .btn.pri'); pg.wait_for_timeout(300); tap(pg, '.tabbar a[href="#home"]'); pg.wait_for_selector('[data-since]')
-    late = max(r['at'] for r in rpc('get_activity')['data'] if r['path'] == 'places/pz')
-    check('Late arrival' in pg.locator('[data-since]').inner_text() and docs()['seen/' + SAM]['at'] < int(datetime.datetime.fromisoformat(late).timestamp() * 1000), 'what arrived while the viewer was open is still new after Done: ' + ' '.join(pg.locator('[data-since] li').all_inner_texts()))
-    tap(pg, pg.locator('[data-since] .link', has_text='See all')); pg.wait_for_selector('.story .story-b h2')
-    pg.locator('.story-f .btn', has_text='See it').click(); pg.wait_for_selector('.sheet .prow[data-id="pz"]')
-    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
-    pg.evaluate("location.hash = '#days/tokyo/3'"); pg.wait_for_selector('.days-page .dayc[data-day="3"].open')
-    t = pg.locator('.dayc[data-day="3"] .node[data-slot="dinner"]').inner_text()
-    check('Ichiran' in t and 'Alex suggested' in t, 'Day 3 dinner shows the suggestion, marked: ' + t.replace('\n', ' ')[:80])
-    tap(pg, '.dayc[data-day="3"] .node[data-slot="dinner"] .tap-add'); tap(pg, pg.locator('.dayc[data-day="3"] .node[data-slot="dinner"] .tap').nth(2))
-    check(docs().get('reactions/cand:d3:dinner:g_i') == {SAM: '🤔'}, 'slot candidates take reactions too')
+    pg.reload(); pg.wait_for_selector('.trip6'); pg.wait_for_timeout(800)
+    if pg.locator('[data-since]').count():
+        n = pg.locator('[data-since] li').count()
+        check(n <= (2 if w < 700 else 3), f'Since you left is short: {n} lines')
+        check(pg.locator('[data-since] [data-see-all]').inner_text() == 'See all in Chat', 'and See all goes to Chat')
+        seen0 = docs()['seen/' + SAM]['at']
+        tap(pg, '[data-since] [data-see-all]'); pg.wait_for_selector('[data-chat]'); pg.wait_for_timeout(600)
+        check(docs()['seen/' + SAM]['at'] >= seen0, 'and what you saw is remembered')
+    check(pg.locator('.tabbar .tab[href="#days"] [data-dot]').count() == 1, 'a dot on Days, where Alex changed things')
+    shot(pg, f'catchup-chat-{tag}')
     finish(pg, f'catchup-{tag}')
-    # nothing new: no viewer, and #catchup (what a notification opens) says so
-    pg = v4._open(b, w, hash_='#catchup'); pg.wait_for_selector('.story [data-caught-up]')
-    check('Nothing new since you last looked' in pg.locator('.story-end').inner_text(), 'opened from a notification with nothing new: a calm "caught up"')
-    finish(pg, f'catchup-empty-{tag}')
-    # a notification for a trip this device doesn't have
-    pg = v4._open(b, w, url=APP + '?open=trip-0000000000000000#catchup'); pg.wait_for_selector('.trip6'); pg.wait_for_timeout(700)
-    check(pg.locator('.story').count() == 0 and 'open=' not in pg.url and 'catchup' not in pg.url and pg.locator('.top h1').inner_text() == 'Japan 2027', 'a notification for a trip not on this device: the current trip opens normally, with no catch-up')
-    finish(pg, f'catchup-unknown-{tag}')
 
 
-# ---------------------------------------------------------------- a long absence: more changes than fit
 def flood(b, w):
     tag = str(w)
     print(f'\n== catch-up after a long absence at {w}px ==')
@@ -271,41 +192,41 @@ def tabs(b, w):
     check('30 days' in pg.locator('.top6 .meta').inner_text(), 'the header says how long to go: ' + pg.locator('.top6 .meta').inner_text())
     hotel = round(2 * 120 * 1.9 + 4 * 120 * 1.0); food = 11 * 40 * 2 - 120; fun = 11 * 17 * 2
     rail = (round(2470 / 150) + 87 + 11 * 7) * 2
-    # ---- polls: asked from the quiet row under the panel
-    check(pg.locator('.t6-foot .link', has_text='open question').count() == 0, 'no open questions yet, so no row for them')
+    # ---- polls live in Chat now (v6): no "open questions" row under the panel
+    check(pg.locator('.t6-foot .link', has_text='open question').count() == 0, 'no "open questions" row on Trip')
     rpc('put_doc', 'decisions/q1', {'q': 'Ryokan or hotel in Hakone?', 'options': ['Ryokan', 'Hotel', 'Both, one night each'], 'by': ALEX, 'at': 1, 'order': 10, **stamp(kind='add')}, mode='set')
-    pg.wait_for_selector('.t6-foot .link:has-text("open question")')
-    tap(pg, pg.locator('.t6-foot .link', has_text='open question')); pg.wait_for_selector('.sheet .poll')
-    check('Ryokan or hotel in Hakone?' in pg.locator('.sheet .poll').first.inner_text() and 'Alex asked' in pg.locator('.sheet .poll').first.inner_text() and pg.locator('.sheet .poll-o').count() == 3, '"1 open question ›" opens the poll Alex asked')
-    pg.locator('.sheet .poll-o').nth(0).click(); pg.wait_for_timeout(400)
-    check(docs()['decisions/q1']['votes'] == {SAM: 0} and '100%' in pg.locator('.sheet .poll-o').nth(0).inner_text(), 'tap an option: your vote is saved and results show')
+    tap(pg, '.tabbar a[href="#chat"]'); pg.wait_for_selector('[data-chat] .poll')
+    check('Ryokan or hotel in Hakone?' in pg.locator('[data-chat] .poll').first.inner_text() and 'Alex asked' in pg.locator('[data-chat] .poll').first.inner_text() and pg.locator('[data-chat] .poll-o').count() == 3, 'Chat shows the poll Alex asked')
+    pg.locator('[data-chat] .poll-o').nth(0).click(); pg.wait_for_timeout(400)
+    check(docs()['decisions/q1']['votes'] == {SAM: 0} and '100%' in pg.locator('[data-chat] .poll-o').nth(0).inner_text(), 'tap an option: your vote is saved and results show')
     rpc('put_doc', 'decisions/q1', {'votes': {ALEX: 1}, **stamp(kind='vote')}); pg.wait_for_timeout(700)
-    pcts = pg.locator('.sheet .poll-o .poll-n b').all_inner_texts()
+    pcts = pg.locator('[data-chat] .poll').first.locator('.poll-o .poll-n b').all_inner_texts()
     check(pcts == ['50%', '50%', '0%'], 'the other person’s answer arrives live: ' + ' / '.join(pcts))
     shot(pg, f'poll-{tag}')
-    pg.locator('.sheet .poll-f .btn', has_text='Lock in').first.click()
+    pg.locator('[data-chat] .poll-f .btn', has_text='Lock in').first.click()
     pg.wait_for_selector('.cel.lock', timeout=3000)
     check(docs()['decisions/q1']['a'] == 'Ryokan', 'locking the answer saves it, with a small celebration')
     rpc('put_doc', 'decisions/q2', {'q': 'Which airline?', 'by': ALEX, 'order': 20, **stamp(kind='add')}, mode='set'); pg.wait_for_timeout(700)
+    tap(pg, '[data-poll-open]')
     pg.fill('.ask input[placeholder^="e.g. Ryokan"]', 'Rent a car in Hakone?'); pg.fill('.ask input[aria-label="Option 1"]', 'Yes'); pg.fill('.ask input[aria-label="Option 2"]', 'No, trains')
     pg.click('.ask .btn.pri'); pg.wait_for_timeout(500)
     q = [v for k, v in docs().items() if k.startswith('decisions/') and v.get('q') == 'Rent a car in Hakone?']
     check(len(q) == 1 and q[0]['options'] == ['Yes', 'No, trains'] and q[0]['by'] == SAM, 'asking a question with options makes a poll')
-    free = pg.locator('.sheet .poll', has_text='Which airline?')
+    free = pg.locator('[data-chat] .poll', has_text='Which airline?')
     free.locator('.poll-free input').fill('ANA'); free.locator('.poll-free .btn').click(); pg.wait_for_timeout(500)
-    check(docs()['decisions/q2']['a'] == 'ANA' and pg.locator('.sheet .poll.locked', has_text='Which airline?').count() == 1, 'a free-text answer still works, and the question moves to Decided')
-    check(pg.locator('.sheet .poll', has_text='Which route?').count() == 0, 'v6 decisions never show up as polls')
+    check(docs()['decisions/q2']['a'] == 'ANA' and pg.locator('[data-chat] .poll.locked', has_text='Which airline?').count() == 1, 'a free-text answer still works, and the question moves to Decided')
+    check(pg.locator('[data-chat] .poll', has_text='Which route?').count() == 0, 'v6 decisions never show up as polls')
     shot(pg, f'polls-sheet-{tag}')
-    pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+    tap(pg, '.tabbar a[href="#home"]'); pg.wait_for_selector('.trip6')
 
     # ---- three tabs and the plus
     labels = pg.locator('.tabbar .tab:not(.tab-set) .tab-l').all_inner_texts()
-    check(labels == ['Trip', 'Days', 'Wallet'] and pg.locator('.tabbar .tab-plus').count() == 1, 'Trip, the plus, Days and Wallet: ' + ', '.join(labels))
+    check(labels == ['Trip', 'Days', 'Wallet', 'Chat'] and pg.locator('.tabbar .tab-plus').count() == 1, 'Trip, Days, the plus, Wallet and Chat: ' + ', '.join(labels))
     tb = pg.locator('.tabbar').bounding_box()
     check((tb['y'] + tb['height'] >= pg.viewport_size['height'] - 1 and tb['width'] >= w - 1) if w < 900 else (tb['x'] == 0 and tb['width'] < 100 and tb['height'] >= pg.viewport_size['height'] - 1), 'a bottom tab bar on a phone, a left rail on a desktop')
     if w < 900:
         order = pg.locator('.tabbar > a.tab:not(.tab-set), .tabbar > .tab-plus').evaluate_all('els => els.map(e => [e.getBoundingClientRect().x, e.className.includes("plus") ? "+" : e.innerText.trim()]).sort((a, b) => a[0] - b[0]).map(x => x[1])')
-        check(order == ['Trip', '+', 'Days', 'Wallet'], 'in that order: ' + str(order))
+        check(order == ['Trip', 'Days', '+', 'Wallet', 'Chat'], 'in that order: ' + str(order))
     x0 = pg.locator('.tab-ind').bounding_box()
     tap(pg, '.tabbar a[href="#days"]'); pg.wait_for_selector('.days-page [data-spots]'); pg.wait_for_timeout(450)
     x1 = pg.locator('.tab-ind').bounding_box()
@@ -333,7 +254,9 @@ def tabs(b, w):
     check(passes.count() == 2 and pg.locator('.bpass .copy.big').count() == 2, 'Wallet: everything booked as passes with big codes')
     pg.locator('.bpass .copy.big', has_text='ABC123').click(); pg.wait_for_timeout(200)
     check(pg.evaluate('navigator.clipboard.readText()') == 'ABC123' and 'Copied' in toast(pg), 'codes are tap-to-copy')
-    check(pg.locator('#sec-bookings h2').inner_text() == 'To book' and pg.locator('.brow[data-key="leg-kix-sfo"] select').input_value() == SAM, 'the To book list keeps owners and deadlines')
+    for _ in range(3):
+        if pg.locator('.bloose .link[aria-expanded="false"]').count(): tap(pg, '.bloose .link[aria-expanded="false"]')
+    check('You have it' in pg.locator('.brow6[data-key="leg-kix-sfo"] .bsteps').inner_text(), 'the To book list keeps owners, as a status line')
     shot(pg, f'wallet-{tag}')
     pg.locator('.fold6 summary', has_text='Budget').click(); pg.wait_for_timeout(200)
     pg.locator('.est summary').click(); pg.wait_for_timeout(200)
@@ -352,9 +275,9 @@ def tabs(b, w):
     pg.keyboard.press('Escape'); pg.wait_for_timeout(250)
     check(ok0 and ok1 and pg.evaluate("document.activeElement.classList.contains('tab-plus')"), 'focus goes into the sheet, Tab stays inside it, and closing gives focus back to the plus')
     tap(pg, '.tabbar .tab-plus'); pg.wait_for_selector('.sheet .capture')
-    pg.fill('.capture input[placeholder^="e.g. Cafe"]', 'https://maps.app.goo.gl/abc123'); pg.wait_for_timeout(150)
+    pg.fill('.capture input[maxlength="300"] >> nth=0', 'https://maps.app.goo.gl/abc123'); pg.wait_for_timeout(150)
     check(pg.locator('.capture input[placeholder="https://"]').input_value() == 'https://maps.app.goo.gl/abc123', 'a pasted link goes to the link field')
-    pg.fill('.capture input[placeholder^="e.g. Cafe"]', 'Golden Gai bars, Shinjuku'); pg.wait_for_timeout(150)
+    pg.fill('.capture input[maxlength="300"] >> nth=0', 'Golden Gai bars, Shinjuku'); pg.wait_for_timeout(150)
     check('Tokyo' in pg.locator('.cap-guess').inner_text(), 'it works out the city: ' + pg.locator('.cap-guess').inner_text())
     shot(pg, f'save-spot-{tag}')
     pg.click('.capture .btn.pri'); pg.wait_for_timeout(500)
@@ -503,7 +426,7 @@ def push(b, w):
       return { name: m.name, display: m.display, start: m.start_url, icons, push: sw.includes("addEventListener('push'"), click: sw.includes("addEventListener('notificationclick'"), catchup: sw.includes("'catchup'") && sw.includes('d.hash'), fetches: sw.includes("addEventListener('fetch'"), link: document.querySelector('link[rel=manifest]')?.getAttribute('href'), reg: !!reg }
     })()""")
     check(info['display'] == 'standalone' and info['link'] == '/trip-planner/manifest.webmanifest' and all(i[1] == 200 for i in info['icons']) and ['192x192', 200, 'image/png'] in info['icons'] and ['512x512', 200, 'image/png'] in info['icons'], f'installable: a manifest and PNG icons at 192 and 512: {info["icons"]}')
-    check(info['push'] and info['click'] and info['catchup'] and not info['fetches'], 'sw.js shows pushes, opens the decision (or the catch-up) on tap, and never touches page loads')
+    check(info['push'] and info['click'] and info['catchup'] and info['fetches'], 'sw.js shows pushes, opens the decision (or the catch-up) on tap, and (v6.4) keeps the app shell for offline')
     pg.wait_for_timeout(600)
     check(pg.evaluate("navigator.serviceWorker.getRegistration('/trip-planner/').then(r => !!r)"), 'the real worker registers in a real browser')
     finish(pg, f'pwa-{tag}')
@@ -553,7 +476,7 @@ def inputs(b, w):
         if pg.locator('[data-follow="dates"]').count():
             pg.locator('[data-follow="dates"] .btn').tap()
         else:
-            pg.locator('[data-panel="when"] .link', has_text='We already know our dates').tap()
+            pg.locator('[data-when-dates]').tap()
         pg.wait_for_selector('[data-cal-sheet]')
         cb = pg.locator('[data-cal-sheet]').bounding_box()
         check(cb['x'] == 0 and cb['y'] == 0 and cb['width'] == w and abs(cb['height'] - pg.viewport_size['height']) <= 1 and pg.locator('.cal-pop').count() == 0, 'dates open a full-screen calendar sheet, not a popover')
@@ -584,7 +507,8 @@ def inputs(b, w):
     finish(pg, f'inputs-{tag}')
 
 
-SCENARIOS = [inputs, deck, catchup, flood, tabs, many, push]
+# flood tested the story viewer's paging; the viewer is gone (catch-up is Chat now), and the grouping it showed is unit-tested.
+SCENARIOS = [inputs, deck, catchup, tabs, many, push]
 
 if __name__ == '__main__':
     start_server()

@@ -19,7 +19,8 @@
   const country = (cc, name, lat, lng) => reg({ id: 'country_' + cc.toLowerCase(), name, lat, lng, types: ['country', 'political'], primaryType: 'country', address: name, country: cc, secondary: 'Country' })
   const COUNTRIES = [country('JP', 'Japan', 36.2, 138.2), country('PT', 'Portugal', 39.6, -8), country('IT', 'Italy', 42.8, 12.6), country('ES', 'Spain', 40.2, -3.6)]
   const SIGHTS = [
-    reg({ id: 'poi_fuji', name: 'Mount Fuji', lat: 35.3606, lng: 138.7274, types: ['tourist_attraction', 'natural_feature_x'], primaryType: 'tourist_attraction', address: 'Kitayama, Fujinomiya, Shizuoka, Japan', country: 'JP', secondary: 'Shizuoka, Japan', rating: 4.6, count: 12840 }),
+    reg({ id: 'poi_fuji', name: 'Mount Fuji', lat: 35.3606, lng: 138.7274, types: ['tourist_attraction', 'natural_feature_x'], primaryType: 'tourist_attraction', address: 'Kitayama, Fujinomiya, Shizuoka, Japan', country: 'JP', secondary: 'Shizuoka, Japan', rating: 4.6, count: 12840, town: 'Fujinomiya', summary: 'Japan’s highest mountain, a snow-capped volcano with summit trails open in summer.' }),
+    reg({ id: 'poi_shirakawa', name: 'Shirakawa-go', lat: 36.2578, lng: 136.9061, types: ['tourist_attraction'], primaryType: 'tourist_attraction', address: 'Ogimachi, Shirakawa, Gifu, Japan', country: 'JP', secondary: 'Gifu, Japan', rating: 4.5, count: 20100, town: 'Shirakawa', summary: 'A mountain village of steep thatched farmhouses.' }),
     reg({ id: 'poi_fushimi', name: 'Fushimi Inari Taisha', lat: 34.9671, lng: 135.7727, types: ['tourist_attraction', 'place_of_worship'], primaryType: 'tourist_attraction', address: '68 Fukakusa Yabunouchicho, Kyoto, Japan', country: 'JP', secondary: 'Kyoto, Japan', rating: 4.6, count: 71200 }),
     reg({ id: 'poi_skytree', name: 'Tokyo Skytree', lat: 35.7101, lng: 139.8107, types: ['tourist_attraction'], primaryType: 'tourist_attraction', address: '1 Chome-1-2 Oshiage, Sumida City, Tokyo, Japan', country: 'JP', secondary: 'Sumida City, Tokyo, Japan', rating: 4.4, count: 88000 }),
   ]
@@ -63,7 +64,8 @@
       if (!d) throw new Error('NOT_FOUND')
       const set = { id: () => { }, displayName: () => { this.displayName = d.name }, location: () => { this.location = LL(d.lat, d.lng) }, formattedAddress: () => { this.formattedAddress = d.address },
         rating: () => { this.rating = d.rating ?? null }, userRatingCount: () => { this.userRatingCount = d.count ?? null }, priceLevel: () => { this.priceLevel = d.price ?? null }, primaryType: () => { this.primaryType = d.primaryType },
-        googleMapsURI: () => { this.googleMapsURI = 'https://maps.google.com/?cid=' + hash(d.id) }, types: () => { this.types = d.types }, addressComponents: () => { this.addressComponents = [{ types: ['country', 'political'], shortText: d.country, longText: d.country }] },
+        googleMapsURI: () => { this.googleMapsURI = 'https://maps.google.com/?cid=' + hash(d.id) }, types: () => { this.types = d.types }, addressComponents: () => { this.addressComponents = [...(d.town ? [{ types: ['locality', 'political'], shortText: d.town, longText: d.town }] : []), { types: ['country', 'political'], shortText: d.country, longText: d.country }] },
+        editorialSummary: () => { this.editorialSummary = d.summary ? { text: d.summary } : null },
         websiteURI: () => { this.websiteURI = 'https://example.com/' + d.id },
         regularOpeningHours: () => {
           const open = d.late ? 11 : 7, close = d.kind === 'bar' ? 26 : 22

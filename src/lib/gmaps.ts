@@ -94,6 +94,10 @@ export function toSpot(p: any): Spot {
   if (Array.isArray(p.types)) s.types = p.types
   const country = (p.addressComponents || []).find((c: any) => (c.types || []).includes('country'))
   if (country) s.country = String(country.shortText || country.short_name || '')
+  const town = ['locality', 'postal_town', 'administrative_area_level_2', 'administrative_area_level_1'].map(t => (p.addressComponents || []).find((c: any) => (c.types || []).includes(t))).find(Boolean)
+  if (town) s.locality = String(town.longText || town.long_name || town.shortText || '').slice(0, 60)
+  const sum = p.editorialSummary
+  if (sum) s.summary = String(typeof sum === 'string' ? sum : sum.text || '').slice(0, 300)
   const oh = p.regularOpeningHours
   if (oh) {
     if (Array.isArray(oh.weekdayDescriptions)) s.hours = oh.weekdayDescriptions.map((x: any) => String(x))
@@ -205,6 +209,43 @@ export function placePhotos(g: G, placeId: string, max = 4): Promise<Photo[]> {
   })
 }
 
+/* The "Save a spot" preview: everything the card shows, in one call when you pick a suggestion (which also closes the
+   autocomplete billing session). One photo, never stored: photo URLs expire, so only the placeId is kept. */
+const PREVIEW_FIELDS = ['id', 'displayName', 'location', 'formattedAddress', 'rating', 'userRatingCount', 'priceLevel', 'primaryType', 'types', 'googleMapsURI', 'websiteURI', 'editorialSummary', 'regularOpeningHours', 'addressComponents', 'photos']
+export type Preview = { spot: Spot; photo: Photo | null }
+const photoOf = (ph: any, w = 600): Photo | null => {
+  if (!ph?.getURI) return null
+  const url = ph.getURI({ maxWidth: w })
+  return url ? { url, by: (ph.authorAttributions || []).map((a: any) => ({ name: String(a.displayName || '').slice(0, 60), uri: /^https:\/\//.test(String(a.uri || '')) ? String(a.uri) : undefined })).filter((a: any) => a.name) } : null
+}
+export function placePreview(g: G, placeId: string, from?: any): Promise<Preview> {
+  return once('v|' + placeId, async () => {
+    placesCalls++
+    const p = from?.toPlace ? from.toPlace() : new (g.maps.places.Place as any)({ id: placeId })
+    await p.fetchFields({ fields: PREVIEW_FIELDS })
+    return { spot: toSpot(p), photo: photoOf((p.photos || [])[0]) }
+  })
+}
+/* One thumbnail for a saved spot. Cached for the tab, by placeId only. */
+export function placeThumb(g: G, placeId: string): Promise<Photo | null> {
+  return once('th|' + placeId, async () => {
+    placesCalls++
+    const p = new (g.maps.places.Place as any)({ id: placeId })
+    await p.fetchFields({ fields: ['photos'] })
+    return photoOf((p.photos || [])[0])
+  })
+}
+/* A spot saved before we kept placeIds: find its id with the cheapest call there is (Text Search, IDs only). */
+export function resolvePlaceId(g: G, name: string, city: string, center?: LL): Promise<string | null> {
+  return once('id|' + name.toLowerCase() + '|' + city.toLowerCase(), async () => {
+    placesCalls++
+    const req: any = { textQuery: name + (city && city !== 'Somewhere' ? ' ' + city : ''), fields: ['id'], maxResultCount: 1 }
+    if (center) req.locationBias = { center, radius: 20000 }
+    const { places } = await (g.maps.places.Place as any).searchByText(req)
+    return places?.[0]?.id ? String(places[0].id) : null
+  }, true)
+}
+
 /* Is it open at this weekday and minute? null when we don't know. */
 export function openAt(s: { open?: [number, number, number][] }, weekday: number | null, minute: number): boolean | null {
   if (!s.open || weekday == null) return null
@@ -217,7 +258,7 @@ export const countText = (n?: number) => (n == null ? '' : n >= 10000 ? Math.rou
 /* The fields worth keeping on a saved doc. */
 export function keep(s: Spot): Partial<Spot> {
   const out: Record<string, any> = {}
-  for (const f of ['placeId', 'lat', 'lng', 'address', 'rating', 'ratings', 'price', 'mapsUrl', 'type'] as const) if (s[f] != null && s[f] !== '') out[f] = s[f]
+  for (const f of ['placeId', 'lat', 'lng', 'address', 'rating', 'ratings', 'price', 'mapsUrl', 'type', 'website', 'summary'] as const) if (s[f] != null && s[f] !== '') out[f] = s[f]
   return out
 }
 export const mapsLink = (s: { mapsUrl?: string; name: string; placeId?: string; lat?: number; lng?: number }, city?: string) =>

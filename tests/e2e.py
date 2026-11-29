@@ -264,18 +264,20 @@ def walk(b, w):
     tap(pg, f'.dayc[data-day="{day}"] .dayc-h')
     shot(pg, f'days-filled-{tag}')
     tap(pg, pg.locator('.stabs a', has_text='Tokyo')); pg.wait_for_timeout(300)
-    check(pg.locator('.stabs a.on b').inner_text().endswith('Tokyo') and pg.locator('.dayc').count() == docs()['stops/tokyo']['nights'] and 'Where are you sleeping' in pg.locator('.dayc.open .sleep').inner_text(), 'switching stop tabs; a stop without a hotel asks where you sleep')
+    check(pg.locator('.stabs a.on b').inner_text().endswith('Tokyo') and pg.locator('.dayc').count() == docs()['stops/tokyo']['nights'] and 'No stay yet' in pg.locator('.dayc.open').inner_text(), 'switching stop tabs; a stop without a hotel says so in one line')
     check('Flight in: SFO to HND' in pg.locator('.dayc.open').inner_text() and 'ABC123' in pg.locator('.dayc.open').inner_text(), 'the flight shows on the arrival day')
 
     # ---- book
-    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist')
-    items = pg.locator('.brow .bitem b').all_inner_texts()
-    fr = pg.locator('.brow', has_text='Flight SFO to HND')
-    check(fr.count() == 1 and 'NH107' in fr.inner_text() and fr.locator('input[type=checkbox]').is_checked() and fr.locator('.bf.code input').input_value() == 'ABC123' and fr.locator('.bf.cost input').input_value() == '1960', 'booked flight row comes from the saved flight (code, total cost for 2)')
-    lr = pg.locator('.brow[data-key="leg-kix-sfo"]')
-    check(lr.count() == 1 and not lr.locator('input[type=checkbox]').is_checked() and 'Book by' in lr.inner_text(), 'the flight home is a to-book row with a deadline: ' + lr.locator('.bwhen').inner_text().replace('\n', ' '))
-    ky = pg.locator('.brow[data-key="lodging-kyoto"]')
-    check(ky.locator('input[type=checkbox]').is_checked() and ky.locator('.bf.code input').input_value() == 'KYO-7788' and name in ky.inner_text(), 'Kyoto stay row comes from the saved stay')
+    tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.blist6')
+    for _ in range(3):
+        if pg.locator('.bloose .link[aria-expanded="false"]').count(): tap(pg, '.bloose .link[aria-expanded="false"]')
+    items = pg.locator('.brow6 .brow6-h b').all_inner_texts()
+    fr = pg.locator('.brow6', has_text='Flight SFO to HND')
+    check(fr.count() == 1 and fr.get_attribute('class').find('booked') >= 0 and 'ABC123' in fr.inner_text() and '$1,960' in fr.inner_text(), 'booked flight row comes from the saved flight (code, total cost for 2)')
+    lr = pg.locator('.brow6[data-key="leg-kix-sfo"]')
+    check(lr.count() == 1 and 'booked' not in lr.get_attribute('class') and 'Book by' in lr.inner_text(), 'the flight home is a to-book row with a deadline: ' + lr.locator('.brow6-h span').inner_text().replace('\n', ' '))
+    ky = pg.locator('.brow6[data-key="lodging-kyoto"]')
+    check('booked' in ky.get_attribute('class') and 'KYO-7788' in ky.inner_text() and name in ky.inner_text(), 'Kyoto stay row comes from the saved stay')
     check(any('Ghibli' in i for i in items) and any('Shinkansen' in i for i in items), 'Japan release rules still apply on a Japan trip')
     pg.locator('.fold6 summary', has_text='Budget').click(); pg.wait_for_timeout(200)
     bud = pg.locator('#sec-budget').inner_text()
@@ -444,11 +446,9 @@ def together(b, w):
     before = docs()['seen/' + SAM]['at']
     a.evaluate("window.dispatchEvent(new Event('pagehide'))"); a.wait_for_timeout(400)
     check(docs()['seen/' + SAM]['at'] == before, 'leaving with things unseen keeps the old mark, so they wait for next time')
-    tap(a, a.locator('[data-since] .link', has_text='See all')); a.wait_for_selector('.story')
-    while a.locator('[data-caught-up]').count() == 0:
-        a.click('.story-f .btn.pri'); a.wait_for_timeout(250)
-    a.click('.story-f .btn.pri'); a.wait_for_timeout(400)
-    check(a.locator('.story').count() == 0 and docs()['seen/' + SAM]['at'] > before, 'the story viewer: Done moves on and remembers')
+    tap(a, a.locator('[data-since] [data-see-all]')); a.wait_for_selector('[data-chat]')
+    a.wait_for_timeout(400)
+    check(docs()['seen/' + SAM]['at'] > before, 'See all opens Chat (the story viewer is gone) and remembers what you saw')
     a.evaluate("(() => { window.__KEEP = []; const f = window.fetch; window.fetch = (u, o) => { window.__KEEP.push([String(u), !!(o && o.keepalive)]); return f(u, o) } })()")
     before = docs()['seen/' + SAM]['at']
     a.wait_for_timeout(30); a.evaluate("window.dispatchEvent(new Event('pagehide'))"); a.wait_for_timeout(500)
@@ -520,7 +520,9 @@ def elsewhere(b, w):
     legp = [t for t in pins(pg) if ' to ' in t]
     check(any('about' in t for t in legp), 'leg time is an estimate from distance: ' + str(legp[:1]))
     tap(pg, '.tabbar a[href="#wallet"]'); pg.wait_for_selector('.next6')
-    items = ' | '.join(pg.locator('.brow .bitem b').all_inner_texts())
+    for _ in range(3):
+        if pg.locator('.bloose .link[aria-expanded="false"]').count(): tap(pg, '.bloose .link[aria-expanded="false"]')
+    items = ' | '.join(pg.locator('.brow6 .brow6-h b').all_inner_texts())
     check('Shinkansen' not in items and 'Visit Japan' not in items and 'Ghibli' not in items and 'Lodging in Lisbon' in items, 'Japan-only release rules do not apply: ' + items)
     check(pg.locator('#sec-rail').count() == 0, 'no rail pass note')
     finish(pg, f'elsewhere-{tag}')

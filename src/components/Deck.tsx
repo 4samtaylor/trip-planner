@@ -7,6 +7,7 @@ import { reducedMotion } from '../lib/motion'
 import { useFocusTrap } from '../lib/focus'
 import { countText, priceText } from '../lib/gmaps'
 import { PLACE_TIP } from '../lib/expert'
+import { SpotPhoto } from './SpotBits'
 import type { Place, Vote } from '../lib/types'
 
 const WORD: Record<Vote, string> = { yes: 'Yes', maybe: 'Maybe', pass: 'Pass' }
@@ -29,7 +30,7 @@ export function DeckView({ list, onDone, embedded, extra, onFront, doneLabel }: 
   const cast = (v: Vote) => {
     if (!cur || fly) return
     const p = s.placeMap[cur.id] || cur
-    s.vote(p, v, false)
+    s.vote(p, v)
     setMine(m => ({ ...m, [cur.id]: v }))
     setFly(v); setDrag(null)
     setTimeout(() => { setFly(null); setI(n => n + 1) }, reducedMotion() ? 0 : 230)
@@ -65,7 +66,7 @@ export function DeckView({ list, onDone, embedded, extra, onFront, doneLabel }: 
     const Art = ART[p.type] || Camera
     return <article key={p.id} className={'dcard' + (top ? ' front' : ' under') + (top && fly ? ' fly-' + fly : '') + (top && lean ? ' lean-' + lean : '')} style={top ? { ...style, ['--hue' as any]: HUE[p.type] ?? 222 } : { ['--hue' as any]: HUE[p.type] ?? 222 }}
       data-id={p.id} {...(top ? { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up } : {})} aria-hidden={!top}>
-      <div className="dcard-art"><Art className="dcard-ic" size={84} strokeWidth={1.4} aria-hidden /><span>{p.type}</span>{top && <><b className="stamp yes">Yes</b><b className="stamp pass">Pass</b><b className="stamp maybe">Maybe</b></>}</div>
+      <div className="dcard-art"><Art className="dcard-ic" size={84} strokeWidth={1.4} aria-hidden /><span>{p.type}</span>{top && <SpotPhoto p={p} className="dk" />}{top && <><b className="stamp yes">Yes</b><b className="stamp pass">Pass</b><b className="stamp maybe">Maybe</b></>}</div>
       <div className="dcard-b">
         {by && <p className="dcard-by"><span className="avatar xs">{s.nameOf(by).slice(0, 1).toUpperCase()}</span>{s.nameOf(by)} {p.by === by ? 'suggested' : 'said yes'}</p>}
         <h3>{p.name}</h3>

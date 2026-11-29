@@ -14,9 +14,9 @@ export type StayPay = { placeId?: string; name: string; lat?: number; lng?: numb
 export type Payload = WhenPay | DatesPay | RoutePay | AirPay | AreaPay | StayPay | Record<string, any>
 export type Prop = {
   id: string; dec: string; by: string; at: number; parent?: string | null; payload: any; note?: string | null; label?: string | null
-  in?: Record<string, number | null>; retired?: boolean | null; basis?: string | null
+  in?: Record<string, number | null>; retired?: boolean | null; basis?: string | null; liked?: string[] | null
 }
-export type Lock = { prop: string; at: number; by: string; method: 'all' | 'solo' | 'called' | 'migrated'; snap?: any[] | null; prev?: { prop: string; at?: number | null; by?: string | null; method?: string | null } | null }
+export type Lock = { prop: string; at: number; by: string; method: 'all' | 'solo' | 'called' | 'migrated'; completedBy?: string; snap?: any[] | null; prev?: { prop: string; at?: number | null; by?: string | null; method?: string | null } | null }
 export type Decision = { id: string; q?: string; a?: string | null; order?: number; by?: string; at?: number; lock?: Lock | null }
 export type Pick = { name: string; placeId?: string; lat?: number; lng?: number; nights: number; at?: number; vibe?: string; country?: string; mig?: number }
 export type Picks = { id: string; cities?: Record<string, Pick | null> }
@@ -58,6 +58,8 @@ export function readyToLock(props: Prop[], decisions: Decision[], people: string
   for (const p of props) {
     if (!p || p.retired || !p.payload) continue
     if (!everyoneIn(p, people)) continue
+    /* Marks a migration carried over from old votes (all stamped with the card's own time) are not taps. */
+    if (p.id.startsWith('m-') && people.every(id => Number(p.in?.[id]) === Number(p.at))) continue
     const lk = decisions.find(x => x.id === p.dec)?.lock
     if (lk?.prop) {
       if (lk.prop === p.id) continue
@@ -290,13 +292,16 @@ export function migratePlan(docs: Record<string, Record<string, any>>, ctx: Migr
   const trip = docs['trip/main'] || {}
   if (trip.v6) return []
   const out: Write[] = []
-  const at = Number(trip.updatedAt) || ctx.when || 1
+  /* Real times: when the thing being carried over was last changed, so a lock reads "locked Apr 2" and not 1970. */
+  const stampOf = (d: any) => { const n = Number(d?.updatedAt) || Number(d?.at) || Number(d?.createdAt) || 0; return n > 1e11 ? n : 0 }
+  const at = stampOf(trip) || ctx.when || Date.now()
+  const atOf = (...ds: any[]) => Math.max(0, ...ds.map(stampOf)) || at
   const people = Object.keys(docs).filter(k => k.startsWith('people/') && typeof docs[k]?.name === 'string').map(k => k.slice(7)).sort()
   const owner = (typeof trip.createdBy === 'string' && trip.createdBy) || people[0] || PLANNER
   const stops = Object.entries(docs).filter(([k, v]) => k.startsWith('stops/') && v && typeof v.city === 'string' && v.city)
     .map(([k, v]) => ({ id: k.slice(6), ...v } as any)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
-  const lock = (dec: string, prop: string, a: string) => out.push({ path: 'decisions/' + dec, mode: 'merge', data: { q: QUESTION[kindOf(dec)], a, order: 900 + ORDER[kindOf(dec)], by: owner, at, lock: { prop, at, by: owner, method: 'migrated' } } })
-  const prop = (id: string, dec: string, payload: any, extra: Record<string, any> = {}) => out.push({ path: 'props/' + id, mode: 'set', data: { dec, by: owner, at, payload, in: {}, ...extra } })
+  const lock = (dec: string, prop: string, a: string, t = at) => out.push({ path: 'decisions/' + dec, mode: 'merge', data: { q: QUESTION[kindOf(dec)], a, order: 900 + ORDER[kindOf(dec)], by: owner, at: t, lock: { prop, at: t, by: owner, completedBy: owner, method: 'migrated' } } })
+  const prop = (id: string, dec: string, payload: any, extra: Record<string, any> = {}, t = at) => out.push({ path: 'props/' + id, mode: 'set', data: { dec, by: owner, at: t, payload, in: {}, ...extra } })
   const answers: Record<string, string> = {}
 
   /* 1. City picks become one picks doc per person. */
@@ -317,9 +322,10 @@ export function migratePlan(docs: Record<string, Record<string, any>>, ctx: Migr
   /* 2. The route as it stands. */
   if (stops.length) {
     const legs: Leg6[] = stops.map(s => { const pt = typeof s.lat === 'number' ? { lat: s.lat, lng: s.lng } : ctx.pt(s.city); return { cityKey: s.id, name: s.city, ...(s.placeId ? { placeId: s.placeId } : {}), ...(pt ? { lat: pt.lat, lng: pt.lng } : {}), ...(s.country ? { country: s.country } : {}), nights: Number.isFinite(Number(s.nights)) ? Number(s.nights) : 0 } })
-    prop('m-route', 'route', { legs }, { label: 'Carried over from your plan' })
+    const rt = atOf(...stops)
+    prop('m-route', 'route', { legs }, { label: 'Carried over from your plan' }, rt)
     answers.route = routeText(legs)
-    lock('route', 'm-route', answers.route)
+    lock('route', 'm-route', answers.route, rt)
   }
   /* 3. Dates, or a rough when. */
   const start = typeof trip.start === 'string' ? trip.start : '', end = typeof trip.end === 'string' ? trip.end : ''
@@ -347,21 +353,23 @@ export function migratePlan(docs: Record<string, Record<string, any>>, ctx: Migr
   }
   /* 5. Per stop: the area, the stay, and the hotel shortlist as cards. */
   for (const s of stops) {
-    if (typeof s.area === 'string' && s.area) { prop('m-area-' + s.id, 'area:' + s.id, { name: s.area }, { label: 'Carried over from your plan' }); lock('area:' + s.id, 'm-area-' + s.id, s.area) }
+    const st = atOf(s)
+    if (typeof s.area === 'string' && s.area) { prop('m-area-' + s.id, 'area:' + s.id, { name: s.area }, { label: 'Carried over from your plan' }, st); lock('area:' + s.id, 'm-area-' + s.id, s.area, st) }
     const stay = typeof s.stay === 'string' ? (s.stay.trim() ? { name: s.stay.trim(), ...(s.stayUrl ? { url: s.stayUrl } : {}) } : null) : s.stay && typeof s.stay.name === 'string' && s.stay.name ? s.stay : null
     if (stay) {
       const pay: Record<string, any> = { name: stay.name }
       for (const f of ['placeId', 'lat', 'lng', 'rating', 'url', 'price']) if (stay[f] != null && stay[f] !== '') pay[f] = stay[f]
-      prop('m-stay-' + s.id, 'stay:' + s.id, pay, { label: 'Carried over from your plan' }); lock('stay:' + s.id, 'm-stay-' + s.id, stay.name)
+      prop('m-stay-' + s.id, 'stay:' + s.id, pay, { label: 'Carried over from your plan' }, st); lock('stay:' + s.id, 'm-stay-' + s.id, stay.name, st)
     }
     for (const [key, it] of Object.entries((s.shortlist || {}) as Record<string, any>)) {
       if (!it || typeof it.name !== 'string') continue
       const pay: Record<string, any> = { name: it.name, ...(/^[A-Za-z0-9_-]+$/.test(key) ? { placeId: key } : {}) }
       for (const f of ['lat', 'lng', 'rating', 'url', 'price']) if (it[f] != null && it[f] !== '') pay[f] = it[f]
-      const ins: Record<string, number> = {}
-      for (const [pid, v] of Object.entries(it.votes || {})) if (v === 'yes') ins[pid] = at
+      /* Old yes votes are kept as likes, not as "I'm in": a shortlist two people liked is still an open card, and
+         nothing locks or writes the stay until someone taps. */
+      const liked = Object.entries(it.votes || {}).filter(([, v]) => v === 'yes').map(([pid]) => pid).sort()
       const id = ('m-stay-' + s.id + '-' + key).replace(/[^A-Za-z0-9_.:-]+/g, '-').slice(0, 100)
-      out.push({ path: 'props/' + id, mode: 'set', data: { dec: 'stay:' + s.id, by: typeof it.by === 'string' ? it.by : owner, at, payload: pay, in: ins } })
+      out.push({ path: 'props/' + id, mode: 'set', data: { dec: 'stay:' + s.id, by: typeof it.by === 'string' ? it.by : owner, at: Number(it.at) > 1e11 ? Number(it.at) : st, payload: pay, in: {}, ...(liked.length ? { liked } : {}), label: 'From your shortlist' } })
     }
   }
   /* 6. The two seed questions get their answers from the locks, if nobody wrote one. */

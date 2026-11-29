@@ -72,7 +72,8 @@ function legDiff(from: any[], to: any[]): string {
 
 /* What one log row means. A row can say more than one thing (a vote and a day in the same write). */
 export function eventsOf(r: ActRow, ctx: Ctx): Ev[] {
-  if (!r.by || r.by === ctx.me) return []
+  /* A lock row may be written by my client for someone else's tap, so lock rows are judged by who completed them. */
+  if (!r.by || (r.by === ctx.me && !(r.path.startsWith('decisions/') && isObj(r.after) && isObj((r.after as any).lock)))) return []
   const at = Date.parse(r.at)
   if (isNaN(at)) return []
   const [col, id] = r.path.split('/')
@@ -103,10 +104,14 @@ export function eventsOf(r: ActRow, ctx: Ctx): Ev[] {
   if (col === 'decisions' && a && isObj(a.lock) && a.lock.prop && (!isObj(b?.lock) || b!.lock.prop !== a.lock.prop)) {
     if (a.lock.method === 'migrated') return out
     const city = id.includes(':') ? ctx.stops.find(s => s.id === id.slice(id.indexOf(':') + 1))?.city || '' : ''
-    ev('dec-lock', '', { dec: id, a: cut(a.a, 80), city })
+    /* Credit the lock to the tap that completed it. Any client may have written the row. */
+    const who = typeof a.lock.completedBy === 'string' ? a.lock.completedBy : typeof a.lock.by === 'string' ? a.lock.by : r.by
+    if (who === ctx.me) return out
+    out.push({ kind: 'dec-lock', scope: '', by: who, at, path: r.path, d: { dec: id, a: cut(a.a, 80), city, lockAt: Number(a.lock.at) || at } })
     return out
   }
   if (col === 'decisions' && a && 'lock' in a) return out
+  if (r.by === ctx.me) return out
   if (col === 'nudges') return out
   if (col === 'places') {
     const cur = a || b || ctx.places[id] || {}
@@ -342,7 +347,11 @@ export function linkOfTarget(target: string, ctx: Ctx): Link | undefined {
 
 /* The whole thing: rows from get_activity in, cards out, newest first. */
 export function buildCards(rows: ActRow[], ctx: Ctx): Card[] {
-  const evs = rows.flatMap(r => eventsOf(r, ctx))
+  const all = rows.flatMap(r => eventsOf(r, ctx))
+  /* A lock changes the plan in a few writes (stops, trip). Those are the lock, not news of their own. */
+  const locks = all.filter(e => e.kind === 'dec-lock')
+  const PLAN = /^(stops|trip|bookings)\//
+  const evs = all.filter(e => e.kind === 'dec-lock' || !PLAN.test(e.path) || !locks.some(l => l.by === e.by && e.at >= l.at - 15000 && e.at <= l.at + 90000))
   return groupEvents(evs).map(g => cardOf(g, ctx)).filter((c): c is Card => !!c).sort((a, b) => b.at - a.at)
 }
 

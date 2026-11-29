@@ -36,7 +36,7 @@ export function VoteBig({ p, onVoted }: { p: Place; onVoted?: () => void }) {
   const mine = voteOf(p, uid)
   return <div className="vote-big" role="group" aria-label={'Your vote on ' + p.name}>
     {(['yes', 'maybe', 'pass'] as Vote[]).map(v =>
-      <button key={v} type="button" className={v + (mine === v ? ' on' : '')} aria-pressed={mine === v} disabled={!canEdit} onClick={() => { vote(p, v, false); onVoted?.() }}>{WORD[v]}</button>)}
+      <button key={v} type="button" className={v + (mine === v ? ' on' : '')} aria-pressed={mine === v} disabled={!canEdit} onClick={() => { vote(p, v); onVoted?.() }}>{WORD[v]}</button>)}
   </div>
 }
 

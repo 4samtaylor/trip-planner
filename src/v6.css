@@ -22,6 +22,7 @@
 .t6-map{position:relative;margin:0 calc(-1*var(--t6-pad));transition:height .32s var(--out)}
 .trip6.tall .t6-map{height:min(56vh,400px)}
 .trip6.short .t6-map{height:200px}
+.trip6.short.wait .t6-map{height:150px}
 .trip6 .t6-map .hero,.start6-map .hero{height:100%!important;min-height:0!important;margin:0!important;border-radius:0;border:0;border-bottom:1px solid var(--line)}
 .trip6 .hero.off{height:100%;background:var(--sea);display:grid;place-items:center;overflow:hidden}
 .trip6 .hero.off .map-off{width:100%;height:100%;display:grid;place-items:center;position:relative;padding:12px}
@@ -90,6 +91,7 @@
 .pc-meta{font-size:13.5px}
 .pc-note{font-size:14px;color:var(--ink);line-height:1.4}
 .pc-note.why{color:var(--muted)}
+.pc-liked{font-size:13px;color:var(--muted);margin:0}
 .pc-who{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--muted)}
 .pc-faces{display:flex;gap:3px}
 .pc-nudge{font-size:13px}
@@ -297,12 +299,13 @@
 .fold6[open]>summary svg{transform:rotate(180deg)}
 .fold6>.panel{border:0;box-shadow:none;margin:0;border-top:1px solid var(--line);border-radius:0 0 14px 14px}
 
-/* ---------- the tab bar: Trip · + · Days · Wallet ---------- */
+/* ---------- the tab bar: Trip · Days · (+) · Wallet · Chat, five equal columns, the + in the middle one ---------- */
 @media (max-width:899px){
-  .v6 .tabbar{grid-template-columns:repeat(4,1fr)}
-  .v6 .tab.t0{grid-column:1}.v6 .tab.t1{grid-column:3}.v6 .tab.t2{grid-column:4}
-  .v6 .tab-plus{grid-column:2}
-  .v6 .tab-ind{left:calc(12.5% - 30px);transform:translateX(calc(var(--c) * 25vw))}
+  .v6 .tabbar{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .v6 .tab.t0{grid-column:1}.v6 .tab.t1{grid-column:2}.v6 .tab.t2{grid-column:4}.v6 .tab.t3{grid-column:5}
+  .v6 .tab-plus{grid-column:3;justify-self:center}
+  .v6 .tab-ind{left:calc(10% - 30px);transform:translateX(calc(var(--c) * 20vw))}
+  .v6 .shell.tab-chat{padding-bottom:calc(var(--tab-h) + 16px + env(safe-area-inset-bottom))!important}
   .v6 .shell.tab-home{padding-bottom:calc(var(--tab-h) + 16px + env(safe-area-inset-bottom))!important}
 }
 
@@ -342,7 +345,9 @@
   .v6 .shell{padding-bottom:calc(var(--tab-h) + 56px + env(safe-area-inset-bottom))!important}
   .t6-side{padding-bottom:24px}
   /* On a phone, toasts sit at the top so they never cover the By person rows or the buttons under your thumb. */
-  .v6 ~ .toasts,.toasts{top:calc(60px + env(safe-area-inset-top));bottom:auto!important}
+  /* Below the header and below the rail when the rail is on screen (the Trip tab keeps --toast-top up to date), so
+     a toast never covers the decision chips either. */
+  .v6 ~ .toasts,.toasts{top:var(--toast-top,calc(60px + env(safe-area-inset-top)));bottom:auto!important}
 }
 .pc-chip,.pc-back{white-space:nowrap}
 .pc-yours{flex:1 1 auto;gap:8px}
@@ -350,3 +355,115 @@
 /* final review: on a narrow card "You're in · Take back" and "Change it" do not fit one row; let the row wrap instead of overlapping. */
 .pc-acts{flex-wrap:wrap}
 .pc-yours{flex:1 0 auto}
+
+/* The route locked at a different length than the trip. */
+.nfit{background:var(--pri-soft);border-radius:14px;padding:10px 14px;display:grid;gap:8px;font-size:14px;line-height:1.4}
+.nfit p{margin:0}
+.nfit-a{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+
+/* Save a spot: suggestions and the preview card. */
+.sp-sug{display:grid;gap:2px;border:1px solid var(--line);border-radius:12px;padding:4px;background:var(--card)}
+.sp-sug .ps-row{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:10px;min-height:44px}
+.sp-sug .ps-row:hover{background:var(--pri-soft)}
+.sp-sug .ps-row span{display:grid;min-width:0}.sp-sug .ps-row small{color:var(--muted)}
+.spv{display:grid;gap:12px}
+.spv-ph,.sp-more figure{margin:0;border-radius:14px;overflow:hidden;background:var(--line);position:relative}
+.spv-ph img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.spv-ph figcaption,.sp-more figcaption{position:absolute;left:0;right:0;bottom:0;padding:4px 8px;font-size:11px;color:#fff;background:linear-gradient(transparent,#0008)}
+.spv-ph figcaption a,.sp-more figcaption a{color:#fff}
+.spv-b{display:grid;gap:4px}
+.spv-b h3{font-size:20px;line-height:1.2}
+.spv-k{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:0}
+.spv-sum{font-size:14px;line-height:1.45;margin:0}
+.spv-a,.spv-h{font-size:13px;color:var(--muted);margin:0}
+.spv-l{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin:0}
+.spv-l a{display:inline-flex;align-items:center;gap:5px}
+.spv-near{font-weight:700;color:var(--pri);margin:0}
+.spv-far{background:var(--pri-soft);border-radius:14px;padding:10px 12px;display:grid;gap:8px;font-size:14px}
+.spv-far p{margin:0}
+.spv-opts{display:flex;flex-wrap:wrap;gap:8px}
+/* Spot photos */
+.sphoto{position:relative}
+.sphoto-b{display:block;padding:0;border:0;background:none;width:100%;cursor:zoom-in}
+.sphoto img{display:block;width:100%;height:100%;object-fit:cover}
+.ph-by{font-size:10.5px;color:var(--muted)}
+.sphoto .ph-by{position:absolute;left:0;right:0;bottom:0;padding:2px 6px;color:#fff;background:linear-gradient(transparent,#0009);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sphoto .ph-by a{color:#fff}
+.sphoto.dk{position:absolute;inset:0;z-index:0}
+.sphoto.dk:not(.on){pointer-events:none}
+.dcard-art>span,.dcard-art .stamp{z-index:1}
+.sphoto.sm{width:0;height:44px;margin-left:-10px;border-radius:10px;overflow:hidden}
+.sphoto.sm.on{width:44px;margin-left:0}
+.sphoto.sm .ph-by{display:none}
+.prow-main:has(> .sphoto){grid-template-columns:auto auto minmax(0,1fr) auto auto}
+@media (max-width:699px){ .prow-main:has(> .sphoto){grid-template-columns:auto auto minmax(0,1fr) auto} }
+.sphoto.big{border-radius:14px;overflow:hidden;aspect-ratio:16/9;background:var(--line)}
+.sphoto.big .sphoto-b{height:100%}
+.sp-more{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sp-more img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+.spsheet{display:grid;gap:10px}
+
+/* Stays: Hotel or Airbnb, the booking paste sheet, the booked stay card. */
+.seg6{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--line);border-radius:12px;padding:3px}
+.seg6 button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;border-radius:9px;font-weight:700;font-size:14px;color:var(--muted)}
+.seg6 button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px #0e13221f}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bsheet textarea{width:100%;font:inherit;resize:vertical}
+.bstay{border:1px solid var(--line);border-radius:16px;padding:12px 14px;display:grid;gap:4px;background:var(--card)}
+.bstay.airbnb{border-color:#ff5a5f55}
+.bstay-k{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0}
+.bstay-ok{margin-left:auto;display:inline-flex;align-items:center;gap:4px;color:var(--ok,#2f7d4f);text-transform:none;letter-spacing:0}
+.bstay h4{font-size:17px;margin:0}
+.bstay-d{font-size:14px;margin:0}
+.bstay-a{display:flex;gap:5px;align-items:flex-start;font-size:13px;color:var(--muted);margin:0}
+.bstay-f{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:4px}
+.bstay-f a{display:inline-flex;align-items:center;gap:4px;font-size:14px}
+.bstay-c{font-size:16px}
+.bstays{display:grid;gap:10px;margin-bottom:12px}
+
+/* ---------- Chat ---------- */
+.chat6{display:grid;gap:10px;max-width:720px;margin:0 auto;width:100%}
+.chat-empty{color:var(--muted);text-align:center;padding:24px 0}
+.cmsgs,.cmsgs ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.cday{text-align:center;font-size:12px;font-weight:700;color:var(--muted);margin:10px 0 4px}
+.cmsg{display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px;align-items:start}
+.cmsg-sp{width:28px}
+.cmsg-b{display:grid;gap:4px;justify-items:start;min-width:0}
+.cmsg-h{display:flex;gap:8px;align-items:baseline;font-size:13px;margin:0}
+.cmsg-h small{color:var(--muted)}
+.cmsg-t{background:var(--card);border:1px solid var(--line);border-radius:4px 16px 16px 16px;padding:8px 12px;font-size:15px;line-height:1.4;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmsg.me .cmsg-b{justify-items:end}
+.cmsg.me .cmsg-h{flex-direction:row-reverse}
+.cmsg.me .cmsg-t{background:var(--pri);color:var(--pri-ink);border-color:var(--pri);border-radius:16px 4px 16px 16px}
+.cmsg .mention{font-weight:800}
+.cpoll,.cpast{width:100%;display:grid;gap:4px}
+.cmsg.haspoll .cmsg-b{justify-items:stretch}
+.cpoll-about{justify-self:start;font-size:13px}
+.cin{position:sticky;bottom:calc(var(--tab-h) + 8px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;background:var(--bg);padding:8px 0;flex-wrap:wrap}
+@media (min-width:900px){ .cin{bottom:0} }
+.cin input{flex:1;min-width:0;min-height:44px;border-radius:22px;padding:0 16px;border:1px solid var(--line);background:var(--card);font:inherit}
+.cat{flex-basis:100%;display:flex;gap:6px}
+.cpoll-f{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
+.sphoto img{-webkit-user-drag:none;user-select:none}
+.sbar{position:sticky;bottom:calc(-1 * var(--sheet-pad,16px));display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--bg);border-top:1px solid var(--line);padding:12px 0 calc(12px + env(safe-area-inset-bottom));margin-top:8px}
+.sbar-l{display:grid;min-width:0}.sbar-l small{color:var(--muted);font-size:12.5px}
+.handoff{font-size:12.5px;color:var(--muted);margin:0}
+.bstay-arr{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:6px 0 0;font-size:14px}
+.bstay-arr dt{color:var(--muted)}.bstay-arr dd{margin:0}
+.bstay-a a{margin-left:auto;white-space:nowrap}
+.bstay-a .copy{min-width:0;flex:0 1 auto}.bstay-a .copy span{overflow:hidden;text-overflow:ellipsis}.bstay-a a{flex:none}
+/* Wallet: one card per booking, with a three-step status line. */
+.blist6{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.brow6{border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:grid;gap:8px;background:var(--card)}
+.brow6-h{display:grid;gap:2px}.brow6-h span{font-size:13px;color:var(--muted)}
+.bsteps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;font-size:12px;color:var(--muted)}
+.bsteps li{border-top:3px solid var(--line);padding-top:4px}
+.bsteps li.done{border-color:var(--green,#2f7d4f);color:var(--ink)}
+.bsteps li.now{border-color:var(--pri);color:var(--ink);font-weight:700}
+.brow6-f{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.bloose{display:flex;justify-content:space-between;gap:12px;padding:4px 2px}
+.csys{text-align:center;font-size:12.5px;color:var(--muted);margin:4px 0}
+.ccard{border-radius:18px;transition:box-shadow .3s}
+.ccard.hi{box-shadow:0 0 0 3px var(--pri)}
+.offline6{background:var(--amber-soft,#fff4d6);border-radius:12px;padding:8px 12px;font-size:13.5px;margin:0 0 10px}
+.pcard.hi{box-shadow:0 0 0 3px var(--pri)}

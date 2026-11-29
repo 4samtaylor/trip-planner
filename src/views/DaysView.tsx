@@ -142,14 +142,12 @@ function DayCard({ stop, n, open, toggle }: { stop: Stop; n: number; open: boole
       {arriving && l && <div className="move"><TrainFront size={18} aria-hidden /><div><b>{prev.city} to {stop.city}</b><span>{l.text}</span></div><a href={l.url} target="_blank" rel="noopener noreferrer">Directions</a></div>}
       {doc?.forward && <div className="move bags"><Luggage size={18} aria-hidden /><div><b>Send your bags ahead today</b><span>From the hotel front desk, before 9am if you can.</span></div>
         <button type="button" className="icon-btn sm" disabled={!s.canEdit} aria-label="Remove the luggage reminder" onClick={() => { void s.setDay(n, { forward: null }) }}><X size={15} /></button></div>}
-      <div className={'sleep' + (stay ? '' : ' ask')}>
+      {/* One line, not a second Stays decision. */}
+      {stay ? <div className="sleep">
         <BedDouble size={18} aria-hidden />
-        {stay ? <div><b>{last ? 'Waking up at ' : 'Sleeping at '}{stay.name}</b>
-          <span>{stay.address || (booked ? 'Booked' : 'Not booked yet')}{stay.address && booked ? ' · booked' : ''}</span></div>
-          : <div><b>Where are you sleeping?</b><span>Choose a hotel and walking times start from it.</span></div>}
-        {stay ? <span className="sleep-a">{isToday && code && <CopyText text={code} label="hotel confirmation code" />}<a href={mapsLink(stay, stop.city)} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + stay.name + ' in Google Maps'}><MapPin size={15} aria-hidden />Map</a></span>
-          : <a className="btn sm" href={'#stop/' + stop.id} onClick={e => { e.preventDefault(); s.go({ name: 'stop', id: stop.id }) }}>Find a hotel</a>}
-      </div>
+        <div><b>{last ? 'Waking up at ' : 'Sleeping at '}{stay.name}</b><span>{stay.address || (booked ? 'Booked' : 'Not booked yet')}{stay.address && booked ? ' · booked' : ''}</span></div>
+        <span className="sleep-a">{isToday && code && <CopyText text={code} label="hotel confirmation code" />}<a href={mapsLink(stay, stop.city)} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + stay.name + ' in Google Maps'}><MapPin size={15} aria-hidden />Map</a></span>
+      </div> : <button type="button" className="link sleep-none" onClick={() => s.go({ name: 'stop', id: stop.id })}>No stay yet ›</button>}
       <ol className="nodes">
         {nodes.map(node => {
           const from = cursor
@@ -228,7 +226,7 @@ export default function DaysView({ id, day }: { id: string; day?: number }) {
       <p className="p6-h sm">How full should {stop.city} days be?</p>
       <div className="pace6-r" role="group" aria-label={'Pace in ' + stop.city}>
         {(['relaxed', 'balanced', 'packed'] as const).map(k => <button key={k} type="button" className={'cchip' + (pace === k ? ' on' : '')} aria-pressed={pace === k} disabled={!s.canEdit} onClick={() => { if (s.guard() && pace !== k) void s.setStop(id, { pace: k }, 'pace') }}>{PACE_WORD[k]}{pace === k && <Check size={13} strokeWidth={3} aria-hidden />}</button>)}
-        <button type="button" className="btn pri sm" disabled={!s.canEdit} onClick={ruleDraft}>Draft these days</button>
+        <button type="button" className={'btn sm' + (toVote > 0 ? '' : ' pri')} disabled={!s.canEdit} onClick={ruleDraft}>Draft these days</button>
       </div>
       <p className="g-sub small">{pace === 'relaxed' ? 'One thing a day, and the rest open.' : pace === 'packed' ? 'Up to three things a day.' : 'Two things a day, plus meals.'}{stayOf(stop) ? ' Staying at ' + stayOf(stop)!.name + '.' : ''}</p>
     </div>
@@ -238,7 +236,6 @@ export default function DaysView({ id, day }: { id: string; day?: number }) {
         <span><b>Spots in {stop.city}</b><small>{ideas.length ? ideas.length + ' saved' + (wanted ? ' · ' + wanted + ' you both want' : '') : 'Nothing saved here yet'}</small></span>
       </button>
       {toVote > 0 && <button type="button" className="btn pri sm" onClick={() => s.setDeck({ stop: id })}>{toVote} to vote on</button>}
-      <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => s.setCapture({ city: stop.city })}><Plus size={14} aria-hidden />Save a spot</button>
     </div>
     <DraftPreview stop={stop} />
     {!dayNs.length && <div className="empty"><p>No days here yet. Give {stop.city} a night on the trip page.</p></div>}

@@ -3,14 +3,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, Check, ExternalLink, Minus, Plus, Search, Sparkles } from 'lucide-react'
 import { useStore } from '../store'
 import type { Store } from '../store'
-import { useScene } from '../components/LiveMap'
+import { useFocusPin, useScene } from '../components/LiveMap'
 import type { Circle, Pin, Scene } from '../components/LiveMap'
 import ProposalCard, { DriftLine, Face, Fold } from '../components/Proposal'
 import MiniRoute from '../components/MiniRoute'
 import { AirportField } from '../components/FlightBar'
 import { Sheet } from '../components/Sheets'
 import { DeckView } from '../components/Deck'
-import { CopyText } from '../components/bits'
+import { CopyText, OfflineLine } from '../components/bits'
 import { CalSheet, FindSheet, NAVY, StopPills, routeScene, useFind } from './six'
 import { AREAS, AREA_PTS, weighted } from '../lib/expert'
 import { HUBS } from '../lib/airports'
@@ -25,6 +25,9 @@ import { dirUrl } from '../lib/rules'
 import { PLANNER, airportNear, datesText, legsOf, monthName, monthShort, nightsBetween, plannerAirports, plannerAreas, plannerWhen, whenStart, whenTitle, yearFor } from '../lib/decide'
 import type { Leg6, NewProp, Prop } from '../lib/decide'
 import type { Place } from '../lib/types'
+import { BookedStay, BookingSheet, StayChoice, handoffText, useReturnPrompt, useStayKind } from './Stays'
+/* One "Our pick" per list: the first planner card says it, the others are just another idea. */
+const another = (p: Prop, first?: string) => (p.by === PLANNER && p.id !== first ? 'Another idea' : undefined)
 
 const enc = encodeURIComponent
 export function priceLinks(name: string, city: string, a: string, b: string, n: number) {
@@ -70,33 +73,51 @@ export function WhenPanel() {
   const t0 = today()
   const months = Array.from({ length: 12 }, (_, i) => ((t0.getUTCMonth() + 2 + i) % 12) + 1)
   const [m, setM] = useState(months[3])
-  const [n, setN] = useState(10)
+  /* Start from the nights the plan already has (a carried-over trip knows them), else ten. */
+  const [n, setN] = useState(() => { const k = Number(s.trip.nights); return k >= 2 && k <= 30 ? k : 10 })
   const [cal, setCal] = useState<{ at?: string } | null>(null)
+  const [sugg, setSugg] = useState(false)
   const open = (from?: Prop) => { if (from) { setM(from.payload.month || months[3]); setN(from.payload.nights || 10) } setMore({ parent: from?.id }) }
   const suggest = async () => { await s.propose('when', { month: m, year: yearFor(m, t0), nights: n }, more?.parent ? { parent: more.parent } : {}); setMore(null) }
   const datesProp = (a: string, b: string) => { void s.propose('dates', { start: a, end: b }, d.locked ? { parent: d.locked.id } : {}) }
   const body = (p: Prop) => p.dec === 'dates'
     ? <p className="wbody"><b>{datesText(p.payload)}</b><span>{nightsBetween(p.payload)} nights</span></p>
     : <p className="wbody"><b>{whenTitle(p.payload)}</b>{p.payload.year ? <span>{p.payload.year}</span> : null}</p>
-  const card = (p: Prop, locked = false) => <ProposalCard key={p.id} p={p} locked={locked} solo={solo(s)} onChange={p.dec === 'dates' ? () => setCal({ at: p.payload.start }) : () => open(p)}>{body(p)}</ProposalCard>
+  const fp = w.open.find(x => x.by === PLANNER)?.id
+  const card = (p: Prop, locked = false) => <ProposalCard key={p.id} p={p} locked={locked} solo={solo(s)} pickWord={another(p, fp)} onChange={p.dec === 'dates' ? () => setCal({ at: p.payload.start }) : () => open(p)}>{body(p)}</ProposalCard>
   const wl = w.locked
+  const people = w.open.filter(p => p.by !== PLANNER)
+  const ideas = w.open.filter(p => p.by === PLANNER)
   return <div className="p6 when" data-panel="when">
     <DriftLine dec="dates" /><DriftLine dec="when" />
-    <h3 className="p6-h">{d.locked ? 'Your dates' : wl ? 'Roughly when, sorted' : 'When-ish?'}</h3>
+    <h3 className="p6-h">{d.locked ? 'Your dates' : wl ? 'Roughly when, sorted' : 'When are you going?'}</h3>
     {d.locked ? <>{card(d.locked, true)}{d.changes.map(p => card(p))}</>
       : <>
-        {wl ? card(wl, true) : <>{w.open.slice(0, 3).map(p => card(p))}<Fold n={Math.max(0, w.open.length - 3)} label="more">{w.open.slice(3).map(p => card(p))}</Fold></>}
+        {wl ? card(wl, true) : <>
+          {/* Your own pick comes first: a month and a length, or exact dates. Our season ideas only if you ask. */}
+          <div className="more6 pick6" data-more data-when-pick>
+            <p className="t6-k">Pick a month</p>
+            <div className="mchips" role="group" aria-label="Month">{months.map(x => <button key={x} type="button" className={'cchip' + (x === m ? ' on' : '')} aria-pressed={x === m} onClick={() => setM(x)}>{monthShort(x)}</button>)}</div>
+            <div className="more6-n"><span className="step48">
+              <button type="button" aria-label="One night fewer" disabled={n <= 2} onClick={() => setN(n - 1)}><Minus size={20} /></button><b>{n} nights</b>
+              <button type="button" aria-label="One more night" disabled={n >= 30} onClick={() => setN(n + 1)}><Plus size={20} /></button></span></div>
+            <div className="g-actions"><button type="button" className="btn pri" disabled={!s.canEdit} onClick={() => void suggest()} data-when-go>{solo(s) ? 'Go with' : 'Suggest'} {monthName(m)} · {n} nights</button><button type="button" className="btn" disabled={!s.canEdit} onClick={() => setCal({})} data-when-dates>Pick exact dates</button></div>
+          </div>
+          {people.map(p => card(p))}
+          {!sugg ? <div className="row6"><button type="button" className="link strong" onClick={() => setSugg(true)} data-suggestions><Sparkles size={14} aria-hidden />Suggestions</button></div>
+            : <>{ideas.slice(0, 3).map(p => card(p))}<Fold n={Math.max(0, ideas.length - 3)} label="more">{ideas.slice(3).map(p => card(p))}</Fold></>}
+        </>}
         {wl && w.changes.map(p => card(p))}
         {wl && <div className="follow" data-follow="dates"><CalendarDays size={20} aria-hidden /><div><b>Pick exact dates</b><span>Two taps on a calendar. Later is fine too.</span></div><button type="button" className="btn pri" disabled={!s.canEdit} onClick={() => setCal({ at: whenStart(wl.payload) })}>Pick dates</button></div>}
         {d.open.length > 0 && <><p className="t6-k">Exact dates</p>{d.open.map(p => card(p))}</>}
-        {!wl && (more ? <div className="more6" data-more>
+        {wl && more && <div className="more6" data-more>
           <p className="t6-k">Your suggestion</p>
           <div className="mchips" role="group" aria-label="Month">{months.map(x => <button key={x} type="button" className={'cchip' + (x === m ? ' on' : '')} aria-pressed={x === m} onClick={() => setM(x)}>{monthShort(x)}</button>)}</div>
           <div className="more6-n"><span className="step48">
             <button type="button" aria-label="One night fewer" disabled={n <= 2} onClick={() => setN(n - 1)}><Minus size={20} /></button><b>{n} nights</b>
             <button type="button" aria-label="One more night" disabled={n >= 30} onClick={() => setN(n + 1)}><Plus size={20} /></button></span></div>
           <div className="g-actions"><button type="button" className="btn pri" disabled={!s.canEdit} onClick={() => void suggest()}>Suggest {monthName(m)} · {n} nights</button><button type="button" className="btn" onClick={() => setMore(null)}>Cancel</button></div>
-        </div> : <div className="row6"><button type="button" className="link strong" disabled={!s.canEdit} onClick={() => open()}><Plus size={15} aria-hidden />Suggest another</button><button type="button" className="link" disabled={!s.canEdit} onClick={() => setCal({})}>We already know our dates</button></div>)}
+        </div>}
         <Later dec="when" />
       </>}
     {cal && <CalSheet title="Your dates" at={cal.at} onClose={() => setCal(null)} onDone={datesProp} />}
@@ -148,7 +169,8 @@ export function FlightsPanel() {
   }, [s])
   const name = (code: string) => { const x = s.airport(code); return x ? x.city + ' (' + code + ')' : code }
   const body = (p: Prop) => <p className="abody"><span><small>Land</small><b>{name(p.payload.in)}</b></span><i aria-hidden>·</i><span><small>Home from</small><b>{name(p.payload.out)}</b></span></p>
-  const card = (p: Prop, locked = false) => <ProposalCard key={p.id} p={p} locked={locked} solo={solo(s)} title={p.by === PLANNER ? p.label : null} onChange={() => setSheet({ init: p.payload, parent: p.id })}>{body(p)}</ProposalCard>
+  const fp = a.open.slice(0, 3).find(x => x.by === PLANNER)?.id
+  const card = (p: Prop, locked = false) => <ProposalCard key={p.id} p={p} locked={locked} solo={solo(s)} pickWord={another(p, fp)} title={p.by === PLANNER ? p.label : null} onChange={() => setSheet({ init: p.payload, parent: p.id })}>{body(p)}</ProposalCard>
   const homes = new Map<string, string[]>()
   s.persons.forEach(p => { const h = (p.homeAirport || '').toUpperCase(); if (h) homes.set(h, [...(homes.get(h) || []), p.id]) })
   return <div className="p6 flights" data-panel="flights">
@@ -167,7 +189,7 @@ export function FlightsPanel() {
         const booked = s.flights.filter(f => (f.from === h && f.to === lockedPay.in) || (f.from === lockedPay.out && f.to === h))
         return <li key={h} data-home={h}>
           <span className="legs6-w">{who.map(id => <Face key={id} id={id} size="sm" />)}</span>
-          <span className="legs6-t"><b>{h} → {lockedPay.in}</b><small>{go.date ? fmtDate(parseYmd(go.date)!) : 'Dates not set'}{lockedPay.out !== lockedPay.in || true ? ' · home ' + lockedPay.out + ' → ' + h : ''}</small>
+          <span className="legs6-t"><b>{h} → {lockedPay.in}</b><small>{go.date ? 'Out ' + fmtDate(parseYmd(go.date)!).replace(/^\w+, /, '') : 'Dates not set'}{' · back from ' + lockedPay.out + (back2.date ? ' ' + fmtDate(parseYmd(back2.date)!).replace(/^\w+, /, '') : '')}</small>
             {booked.map(f => <small key={f.id} className="ok">{s.nameOf(f.bookedBy)} booked {[f.airline, f.number].filter(Boolean).join(' ') || f.from + ' to ' + f.to}{f.arriveTime ? ' · lands ' + f.arriveTime : ''}</small>)}</span>
           <span className="legs6-b"><a className="btn sm" href={url} target="_blank" rel="noopener noreferrer" onClick={() => { left.current = go }}>Google Flights<ExternalLink size={13} aria-hidden /></a>
             <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => s.setFlightForm({ leg: go })}>I booked</button></span>
@@ -183,7 +205,7 @@ export function FlightsPanel() {
 }
 
 /* ---------------------------------------------------------------- Stays */
-function AddStay({ stopId, city, near, onClose }: { stopId: string; city: string; near?: { lat: number; lng: number }; onClose: () => void }) {
+function AddStay({ stopId, city, near, airbnb, onClose }: { stopId: string; city: string; near?: { lat: number; lng: number }; airbnb?: boolean; onClose: () => void }) {
   const s = useStore()
   const [url, setUrl] = useState(''), [name, setName] = useState(''), [price, setPrice] = useState('')
   const [spot, setSpot] = useState<{ placeId?: string; lat?: number; lng?: number; rating?: number } | null>(null)
@@ -197,9 +219,9 @@ function AddStay({ stopId, city, near, onClose }: { stopId: string; city: string
     await s.propose('stay:' + stopId, { name: n.slice(0, 120), ...(url.trim() ? { url: url.trim() } : {}), ...(spot || {}), ...(price ? { price: Number(price) } : {}) })
     onClose()
   }
-  return <Sheet title="Add one you found" sub={'A place to stay in ' + city} onClose={onClose} narrow>
+  return <Sheet title={airbnb ? 'Add an Airbnb you found' : 'Add one you found'} sub={'A place to stay in ' + city} onClose={onClose} narrow>
     <form className="capture" onSubmit={save}>
-      <label className="fl">Paste a Booking or Airbnb link<input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" inputMode="url" autoComplete="off" /></label>
+      <label className="fl">{airbnb ? 'Paste the Airbnb link' : 'Paste a Booking or Airbnb link'}<input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" inputMode="url" autoComplete="off" /></label>
       {badUrl && <p className="tip warn">Links need to start with https://</p>}
       <p className="or6">or</p>
       <button type="button" className="find-b" onClick={find.show}><Search size={16} aria-hidden />{spot ? name : 'Search the hotel by name'}</button>
@@ -227,6 +249,11 @@ export function StaysPanel() {
   const [busy, setBusy] = useState(false)
   const [booking, setBooking] = useState(false)
   const [code, setCode] = useState(''), [cost, setCost] = useState('')
+  const [paste, setPaste] = useState(false)
+  const [hi, setHi] = useState('')
+  const focusPin = useFocusPin()
+  const back = useReturnPrompt((s.tripKey || '') + '.' + (st?.id || ''))
+  const [kind, setKind] = useStayKind(s.tripKey || '', id, (s.bookings[st ? s.lodgingKey(st) : '']?.kind) || undefined)
   const center = st ? s.ptOf(st) : null
   const areaCards = area.locked ? [area.locked] : area.open
   const stayCards = stay.locked ? [stay.locked, ...stay.changes] : stay.open
@@ -236,12 +263,15 @@ export function StaysPanel() {
     if (!placeRung) areaCards.forEach(p => { if (typeof p.payload.lat === 'number') circles.push({ center: { lat: p.payload.lat, lng: p.payload.lng }, radius: p.payload.radius || 1200, color: p.id === area.locked?.id ? NAVY : s.colorOf(p.by), strong: p.id === area.locked?.id || areaCards[0]?.id === p.id }) })
     else {
       const ap = area.locked ? (typeof area.locked.payload.lat === 'number' ? { lat: area.locked.payload.lat, lng: area.locked.payload.lng } : AREA_PTS[area.locked.payload.name] ? { lat: AREA_PTS[area.locked.payload.name][0], lng: AREA_PTS[area.locked.payload.name][1] } : null) : null
-      if (ap) circles.push({ center: ap, radius: 1200, color: NAVY })
-      stayCards.forEach((p, i) => { if (typeof p.payload.lat === 'number') pins.push({ id: 'stay:' + p.id, kind: p.id === stay.locked?.id ? 'hotel' : 'result', lat: p.payload.lat, lng: p.payload.lng, label: p.id === stay.locked?.id ? undefined : String(i + 1), title: p.payload.name, active: i === 0 }) })
+      /* After the area is locked, no grey disc over the map: the stay pins carry it. */
+      if (ap && !stayCards.some(p => typeof p.payload.lat === 'number')) pins.push({ id: 'area', kind: 'stop', lat: ap.lat, lng: ap.lng, title: area.locked!.payload.name })
+      /* Pins and cards move together: each pin carries the stay total (or its number), a tap outlines its card. */
+      const nn = st ? nightsOf(st) : 1
+      stayCards.forEach((p, i) => { if (typeof p.payload.lat === 'number') pins.push({ id: 'stay:' + p.id, kind: p.id === stay.locked?.id ? 'hotel' : 'result', lat: p.payload.lat, lng: p.payload.lng, label: p.id === stay.locked?.id ? undefined : p.payload.price ? money(p.payload.price * nn) : String(i + 1), title: p.payload.name + (p.payload.price ? ', ' + money(p.payload.price * nn) + ' for ' + nn + (nn === 1 ? ' night' : ' nights') : ''), active: hi ? hi === p.id : i === 0, onClick: () => { setHi(p.id); document.querySelector(`[data-panel="stays"] [data-prop="${p.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }) } }) })
     }
     if (!pins.length && !circles.length && center) pins.push({ id: 'c', kind: 'stop', lat: center.lat, lng: center.lng, title: st?.city || '' })
     return { key: 'stays:' + id + ':' + (placeRung ? 'place' : 'area') + ':' + stayCards.length + areaCards.length, pins, circles, center: center || undefined, zoom: 13, fallback: <MiniRoute className="t6-mini" stops={s.stops.map(x => ({ city: x.city, ...(s.ptOf(x) || {}) }))} /> }
-  }, [id, placeRung, areaCards, stayCards, area.locked, stay.locked, center?.lat, s.colorOf]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, placeRung, areaCards, stayCards, area.locked, stay.locked, center?.lat, s.colorOf, hi]) // eslint-disable-line react-hooks/exhaustive-deps
   useScene(scene)
   if (!st) return <div className="p6 stays" data-panel="stays"><div className="empty6"><p>Stays come after the route. Lock one in first.</p><button type="button" className="btn" onClick={() => s.setStep('route')}>Go to Route</button></div></div>
   const dates = s.stopDates(st.id)
@@ -260,7 +290,7 @@ export function StaysPanel() {
     } catch { s.notify('The hotel search didn’t answer. Try again in a moment.') } finally { setBusy(false) }
   }
   const bk = s.bookings[s.lodgingKey(st)]
-  const stayBody = (p: Prop) => { const pay = p.payload; return <div className="sbody">
+  const stayBody = (p: Prop) => { const pay = p.payload; return <div className="sbody" onClick={() => { if (typeof pay.lat === 'number') { setHi(p.id); focusPin('stay:' + p.id) } }}>
     <p><b>{pay.name}</b>{pay.rating ? <span> · {Number(pay.rating).toFixed(1)}★</span> : null}</p>
     {pay.price ? <p className="sb-m">{money(pay.price)} × {n} {n === 1 ? 'night' : 'nights'} = <b>{money(pay.price * n)}</b></p> : null}
     {hasPt(pay) && center ? <p className="sb-m">{walkText(center, pay).replace(' away', '') + ' from the middle of ' + st.city}</p> : null}
@@ -272,16 +302,24 @@ export function StaysPanel() {
     <DriftLine dec={'area:' + st.id} /><DriftLine dec={'stay:' + st.id} />
     <h3 className="p6-h">{placeRung ? 'Where in ' + st.city + '?' : 'Which part of ' + st.city + '?'}<small>{n} {n === 1 ? 'night' : 'nights'}{dates ? ' · ' + fmtDay(dates.from).replace(/^\w+, /, '') + ' to ' + fmtDay(dates.to).replace(/^\w+, /, '') : ''}</small></h3>
     {!placeRung ? <>
-      {areaCards.slice(0, 3).map(p => <ProposalCard key={p.id} p={p} solo={solo(s)} title={p.by === PLANNER ? null : null} onChange={() => setSkip([...skip, id])}>{areaBody(p)}</ProposalCard>)}
-      <Fold n={Math.max(0, areaCards.length - 3)} label="more">{areaCards.slice(3).map(p => <ProposalCard key={p.id} p={p} solo={solo(s)}>{areaBody(p)}</ProposalCard>)}</Fold>
+      {areaCards.slice(0, 3).map(p => <ProposalCard key={p.id} p={p} solo={solo(s)} pickWord={another(p, areaCards.find(x => x.by === PLANNER)?.id)} onChange={() => setSkip([...skip, id])}>{areaBody(p)}</ProposalCard>)}
+      <Fold n={Math.max(0, areaCards.length - 3)} label="more">{areaCards.slice(3).map(p => <ProposalCard key={p.id} p={p} solo={solo(s)} pickWord={another(p, '')}>{areaBody(p)}</ProposalCard>)}</Fold>
       <div className="row6"><button type="button" className="link" onClick={() => setSkip([...skip, id])}>Skip to places</button></div>
     </> : <>
       {area.locked && <p className="area-l"><Check size={15} aria-hidden />Staying in <b>{area.locked.payload.name}</b></p>}
-      <div className="row6 links6"><a className="btn sm" href={links.booking} target="_blank" rel="noopener noreferrer">Browse Booking<ExternalLink size={13} aria-hidden /></a><a className="btn sm" href={links.airbnb} target="_blank" rel="noopener noreferrer">Browse Airbnb<ExternalLink size={13} aria-hidden /></a></div>
-      {stayCards.slice(0, 3).map(p => <ProposalCard key={p.id} p={p} locked={p.id === stay.locked?.id} solo={solo(s)} onChange={p.id === stay.locked?.id ? () => setAdd(true) : undefined}>{stayBody(p)}</ProposalCard>)}
-      <Fold n={Math.max(0, stayCards.length - 3)} label="more">{stayCards.slice(3).map(p => <ProposalCard key={p.id} p={p} solo={solo(s)}>{stayBody(p)}</ProposalCard>)}</Fold>
+      {bk?.status === 'booked' && bk.name ? <BookedStay b={bk} city={st.city} /> : <>
+      <StayChoice value={kind} onPick={setKind} />
+      <div className="row6 links6">{kind === 'hotel'
+        ? <a className="btn sm" href={links.booking} target="_blank" rel="noopener noreferrer" onClick={back.out}>Browse hotels on Booking<ExternalLink size={13} aria-hidden /></a>
+        : <a className="btn sm" href={links.airbnb} target="_blank" rel="noopener noreferrer" data-airbnb onClick={back.out}>Find a place on Airbnb<ExternalLink size={13} aria-hidden /></a>}
+        <button type="button" className="btn sm" disabled={!s.canEdit} onClick={() => setPaste(true)} data-add-booking>Add your booking</button></div>
+      <p className="handoff" data-handoff>{handoffText(area.locked?.payload.name ? area.locked.payload.name + ', ' + st.city : st.city, dates ? dates.from : null, dates ? dates.to : null, s.travelers)}</p>
+      {back.ask && <div className="follow" data-return><div><b>Booked it?</b><span>Paste your confirmation and we’ll fill in the rest.</span></div><button type="button" className="btn pri sm" onClick={() => { back.clear(); setPaste(true) }}>Paste it</button><button type="button" className="link" onClick={back.dismiss}>Not yet</button></div>}
+      </>}
+      {stayCards.slice(0, 3).map(p => <ProposalCard key={p.id} className={hi === p.id ? 'hi' : ''} p={p} locked={p.id === stay.locked?.id} solo={solo(s)} pickWord={another(p, stayCards.find(x => x.by === PLANNER)?.id)} onChange={p.id === stay.locked?.id ? () => setAdd(true) : undefined}>{stayBody(p)}</ProposalCard>)}
+      <Fold n={Math.max(0, stayCards.length - 3)} label="more">{stayCards.slice(3).map(p => <ProposalCard key={p.id} p={p} solo={solo(s)} pickWord={another(p, '')}>{stayBody(p)}</ProposalCard>)}</Fold>
       {stay.locked && <div className="book6" data-book6>
-        {bk?.status === 'booked' ? <p className="ok"><Check size={15} aria-hidden />Booked{bk.owner ? ' by ' + s.who(bk.owner) : ''}{bk.code ? <> · <CopyText text={bk.code} label="confirmation code" /></> : null}</p>
+        {bk?.status === 'booked' && bk.name ? null : bk?.status === 'booked' ? <p className="ok"><Check size={15} aria-hidden />Booked{bk.owner ? ' by ' + s.who(bk.owner) : ''}{bk.code ? <> · <CopyText text={bk.code} label="confirmation code" /></> : null}</p>
           : booking ? <form className="book6-f" onSubmit={e => { e.preventDefault(); if (!s.guard()) return; void s.setBooking(s.lodgingKey(st), { status: 'booked', owner: bk?.owner || s.uid, code: code.trim(), cost: cost ? Number(cost) : bk?.cost ?? null }, 'booked'); if (code.trim()) void s.setStop(st.id, { stay: { confirmation: code.trim() } }, 'stay'); setBooking(false); s.celebrate('lock', 'Booked') }}>
             <label className="fl">Confirmation code<input value={code} onChange={e => setCode(e.target.value)} maxLength={60} /></label>
             <label className="fl">Total price (USD)<input value={cost} onChange={e => setCost(e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" placeholder="0" /></label>
@@ -289,9 +327,10 @@ export function StaysPanel() {
           </form>
           : <div className="g-actions">{bk?.owner ? <span className="muted">{s.who(bk.owner)} {bk.owner === s.uid ? 'have' : 'has'} it</span> : <button type="button" className="btn" disabled={!s.canEdit} onClick={() => { if (s.guard() && s.uid) void s.setBooking(s.lodgingKey(st), { owner: s.uid }, 'owner') }}>I’ll book it</button>}<button type="button" className="btn pri" disabled={!s.canEdit} onClick={() => setBooking(true)}>I booked it</button></div>}
       </div>}
-      {!stay.locked && <div className="row6"><button type="button" className="link strong" disabled={!s.canEdit} onClick={() => setAdd(true)}><Plus size={15} aria-hidden />Add one you found</button><button type="button" className="link" disabled={!s.canEdit || busy} onClick={() => void show3()}><Sparkles size={14} aria-hidden />{busy ? 'Looking…' : 'Show 3 well-rated places'}</button></div>}
+      {!stay.locked && <div className="row6"><button type="button" className="link strong" disabled={!s.canEdit} onClick={() => setAdd(true)}><Plus size={15} aria-hidden />Add one you found</button>{kind === 'hotel' && <button type="button" className="link" disabled={!s.canEdit || busy} onClick={() => void show3()}><Sparkles size={14} aria-hidden />{busy ? 'Looking…' : 'Show 3 well-rated places'}</button>}</div>}
     </>}
-    {add && <AddStay stopId={st.id} city={st.city} near={center || undefined} onClose={() => setAdd(false)} />}
+    {add && <AddStay stopId={st.id} city={st.city} near={center || undefined} airbnb={kind === 'airbnb'} onClose={() => setAdd(false)} />}
+    {paste && <BookingSheet st={st} kind={kind} onClose={() => setPaste(false)} />}
   </div>
 }
 
@@ -322,7 +361,7 @@ export function SpotsPanel() {
   const fromHotel = (p: Place) => (stay && hasPt(stay) && hasPt(p) ? walkText(stay, p).replace(' walk', '').replace('min', 'min') + ' from your hotel' : '')
   return <div className="p6 spots" data-panel="spots">
     <StopPills value={st.id} onPick={x => { setSid(x); s.setFocusStop(x); setRound(0); deal.clear() }} />
-    <p className="spots-sum" data-spots-sum><b>{both.length} {both.length === 1 ? 'match' : 'matches'}</b> · {left.length} to vote · {all.length} saved in {st.city}</p>
+    <p className="spots-sum" data-spots-sum>{left.length ? <b>{left.length} left in {st.city}</b> : all.length ? <b>All voted in {st.city}</b> : <b>Nothing saved in {st.city} yet</b>}</p>
     {list.length > 0 ? <DeckView key={st.id + ':' + round} list={list} embedded onFront={setFront} extra={fromHotel} doneLabel={left.length ? 'Deal 12 more' : 'See the matches'} onDone={() => { deal.delete(round + 1); setRound(round + 1) }} />
       : <div className="empty6"><p>{all.length ? 'You’ve voted on everything in ' + st.city + '.' : 'Nothing saved in ' + st.city + ' yet.'}</p><button type="button" className="btn" onClick={() => s.setCapture({ city: st.city })}><Plus size={15} aria-hidden />Save a spot</button></div>}
     {both.length > 0 && <div className="match6"><p className="t6-k">{s.pids.length > 2 ? 'You all want' : 'You both want'} {both.length}</p><div className="byp-c">{both.map(p => <span key={p.id} className="cchip ro">{p.name}</span>)}</div></div>}
@@ -342,9 +381,17 @@ export function TodayPanel() {
   const c = st ? s.ptOf(st) : null
   useScene(useMemo(() => ({ key: 'today:' + n, pins: [...(stay && hasPt(stay) ? [{ id: 'hotel', kind: 'hotel' as const, lat: stay.lat, lng: stay.lng, title: stay.name }] : c ? [{ id: 'c', kind: 'stop' as const, lat: c.lat, lng: c.lng, title: st?.city || '' }] : [])], center: c || undefined, zoom: 13 }), [n, stay?.name, c?.lat])) // eslint-disable-line react-hooks/exhaustive-deps
   if (!st) return null
+  /* Before the trip: how long to go and the flight out. On it: today's stop, the next flight, tonight's stay. */
+  const before = !s.inTrip
+  const tday = ymd(today())
+  const nextFlight = s.flights.filter(f => f.date && f.date >= tday).sort((a, b) => (a.date + (a.departTime || '')).localeCompare(b.date + (b.departTime || '')))[0]
+  const arrival = bk?.status === 'booked' && bk.name ? bk : null
   return <div className="p6 today" data-panel="today">
-    <h3 className="p6-h">Day {n} · {st.city}<small>{s.dateOf(n) ? fmtDay(s.dateOf(n)!) : ''}</small></h3>
-    {stay && <div className="today-c"><p className="t6-k">Tonight</p><b>{stay.name}</b>{(stay.confirmation || bk?.code) && <CopyText text={stay.confirmation || bk?.code || ''} label="confirmation code" big />}</div>}
+    <OfflineLine />
+    <h3 className="p6-h">{before ? (s.daysToGo != null && s.daysToGo <= 1 ? 'Tomorrow: ' : 'In ' + (s.daysToGo ?? 2) + ' days: ') + st.city : 'Day ' + n + ' · ' + st.city}<small>{s.dateOf(n) ? fmtDay(s.dateOf(n)!) : ''}</small></h3>
+    {nextFlight && <div className="today-c" data-next-flight><p className="t6-k">Next flight</p><b>{nextFlight.from} → {nextFlight.to}{nextFlight.departTime ? ' · ' + nextFlight.departTime : ''}</b><span className="muted">{fmtDay(parseYmd(nextFlight.date)!)}{nextFlight.airline ? ' · ' + [nextFlight.airline, nextFlight.number].filter(Boolean).join(' ') : ''}</span>{nextFlight.code && <CopyText text={nextFlight.code} label="flight confirmation code" big />}</div>}
+    {arrival && <BookedStay b={arrival} city={st.city} />}
+    {stay && !arrival && <div className="today-c"><p className="t6-k">Tonight</p><b>{stay.name}</b>{(stay.confirmation || bk?.code) && <CopyText text={stay.confirmation || bk?.code || ''} label="confirmation code" big />}</div>}
     {next && <div className="today-c"><p className="t6-k">Next</p><b>{next.label}: {next.chosen.map(x => x.name).join(', ')}</b></div>}
     <div className="g-actions">{stay && <a className="btn pri" href={dirUrl('', stay.lat ? stay.lat + ',' + stay.lng : stay.name + ', ' + st.city, 'transit')} target="_blank" rel="noopener noreferrer">Directions<ExternalLink size={14} aria-hidden /></a>}<button type="button" className="btn" onClick={() => s.go({ name: 'days', id: st.id, day: n })}>Open the day</button></div>
   </div>

@@ -145,7 +145,29 @@ function RouteMeta({ p }: { p: Prop }) {
   const locked = s.decisions.find(d => d.id === 'route')?.lock?.prop === p.id
   const gone = locked ? [] : routeRemoves(legs, s.stops)
   const spots = gone.reduce((a, st) => a + s.placesOfStop(st.id).length, 0)
-  return <>{gone.length > 0 && <p className="rremove" data-removes>Removes {gone.map(x => x.city).join(' and ')}{spots ? ', keeps ' + (gone.length === 1 ? 'its ' : 'their ') + spots + (spots === 1 ? ' spot' : ' spots') : ''}.</p>}<p className="rmeta"><span className={s.avail != null && n > s.avail ? 'over' : s.avail === n ? 'ok' : ''}>{s.avail != null ? n + ' of ' + s.avail + ' nights' + (n === s.avail ? ' ✓' : '') : word(n)}</span>{diff && !locked && <em className="rdiff">{diff}</em>}</p></>
+  return <>{gone.length > 0 && <p className="rremove" data-removes>Removes {gone.map(x => x.city).join(' and ')}{spots ? ', keeps ' + (gone.length === 1 ? 'its ' : 'their ') + spots + (spots === 1 ? ' spot' : ' spots') : ''}.</p>}<p className="rmeta"><span className={!locked && s.avail === n ? 'ok' : ''}>{word(n)}{!locked && s.avail != null && n !== s.avail ? ' · trip is ' + s.avail : ''}{!locked && s.avail === n ? ' ✓' : ''}</span>{diff && !locked && <em className="rdiff">{diff}</em>}</p></>
+}
+
+/* The plan that stands: the card whose stops and nights are the stops as they are now. */
+const sameStops = (legs: Leg6[], stops: { id: string; city: string; nights?: any }[]) => legs.length === stops.length && legs.every((l, i) => (l.cityKey === stops[i].id || l.name.toLowerCase() === stops[i].city.toLowerCase()) && Number(l.nights) === (Number(stops[i].nights) || 0))
+
+/* The route locked at a different length than the trip: one tap to make the trip fit, or keep it as is. */
+function NightsFit({ n }: { n: number }) {
+  const s = useStore()
+  const key = 'v6.keep.' + (s.tripKey || '') + '.nights.' + n + '-' + s.avail
+  const [kept, setKept] = useState(() => { try { return localStorage.getItem(key) === '1' } catch { return false } })
+  const [busy, setBusy] = useState(false)
+  if (s.avail == null || n === s.avail || n < 1 || kept || !s.canEdit) return null
+  const start = typeof s.trip.start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.trip.start) ? s.trip.start : ''
+  const end = start ? new Date(Date.parse(start + 'T12:00:00Z') + n * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
+  const go = async () => { setBusy(true); try { await s.fitTrip(n) } finally { setBusy(false) } }
+  return <div className="nfit" role="group" aria-label="Trip length" data-nights-fit>
+    <p>The route is {n} nights, the trip is {s.avail}. <b>Make it {n} nights?</b></p>
+    <div className="nfit-a">
+      <button type="button" className="btn pri sm" disabled={busy} onClick={() => void go()} data-fit>{start ? 'Move end date to ' + end : 'Make it ' + n + ' nights'}</button>
+      <button type="button" className="link" onClick={() => { setKept(true); try { localStorage.setItem(key, '1') } catch { /* fine */ } }}>Keep as is</button>
+    </div>
+  </div>
 }
 
 export function RoutePanel() {
@@ -160,8 +182,14 @@ export function RoutePanel() {
   const personal = useMemo(() => s.props.filter(p => p.dec === 'route' && p.by !== PLANNER && !p.retired).map(legsOf), [s.props])
   const planned = useMemo(() => plannerRoutes(s.picks, s.pids, s.orderLegs, legs => s.fitLegs(legs), personal), [s.picks, s.pids, s.orderLegs, s.fitLegs, personal])
   useEffect(() => { if (!st.locked) s.ensurePlanner('route', planned) }, [planned, st.locked]) // eslint-disable-line react-hooks/exhaustive-deps
-  const cards = (st.locked ? [st.locked, ...st.changes] : st.open).slice(0, 3)
-  const rest = st.locked ? st.open.filter(p => !cards.includes(p)) : st.open.slice(3)
+  /* Reopened: the plan that stands, then the newest card from each person. Our picks and the rest wait under More options. */
+  const reopened = !st.locked && s.decisions.some(d => d.id === 'route' && !d.lock)
+  const standing = reopened ? st.open.find(p => sameStops(legsOf(p), s.stops)) || null : null
+  const newest = reopened ? s.pids.map(id => st.open.filter(p => p.by === id && p !== standing).sort((a, b) => (b.at || 0) - (a.at || 0))[0]).filter((p): p is Prop => !!p).sort((a, b) => (b.at || 0) - (a.at || 0)) : []
+  const cards = reopened ? [...(standing ? [standing] : []), ...newest] : (st.locked ? [st.locked, ...st.changes] : st.open).slice(0, 3)
+  const rest = st.open.filter(p => !cards.includes(p))
+  /* One "Our pick" per carousel: the first planner card says it, any other is just another idea. */
+  const firstPick = cards.find(p => p.by === PLANNER)?.id
   const idx = Math.min(i, Math.max(0, cards.length - 1))
   const cur = cards[idx]
   useEffect(() => { if (i >= cards.length && cards.length) setI(0) }, [cards.length, i])
@@ -180,6 +208,9 @@ export function RoutePanel() {
   const onScroll = () => { const el = track.current; if (!el) return; const n = Math.round(el.scrollLeft / Math.max(1, el.clientWidth)); if (n !== idx && n >= 0 && n < cards.length) setI(n) }
   const goTo = (n: number) => { setI(n); const el = track.current; if (el) try { el.scrollTo({ left: n * el.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) } catch { el.scrollLeft = n * el.clientWidth } }
   const change = (p: Prop) => setEdit({ base: legsOf(p), parent: p.id })
+  /* After Suggest this, the carousel moves to the new card once it is there. */
+  const sent = useRef('')
+  useEffect(() => { if (!sent.current) return; const n = cards.findIndex(p => p.id === sent.current); if (n >= 0) { sent.current = ''; requestAnimationFrame(() => goTo(n)) } }) // eslint-disable-line react-hooks/exhaustive-deps
   const solo = s.pids.length === 1
   const anyPicks = s.pickMap.size > 0
 
@@ -190,6 +221,7 @@ export function RoutePanel() {
       <div className="g-actions">{anyPicks ? <button type="button" className="btn pri" disabled={!s.canEdit} onClick={() => setEdit({ base: s.orderLegs([...s.pickMap.values()].filter(e => e.who.includes(me || '')).map(e => ({ cityKey: e.key, name: e.pick.name, lat: e.pick.lat, lng: e.pick.lng, nights: e.nights[me || ''] || 2 }))), parent: null })}>Build a route</button> : null}
         <button type="button" className={'btn' + (anyPicks ? '' : ' pri')} onClick={() => s.setStep('where')}>Go to Where</button></div>
     </div> : <>
+      {st.locked && <NightsFit n={routeNights(legsOf(st.locked))} />}
       <div className="car-h">
         <button type="button" className="icon-btn" aria-label="Previous route" disabled={idx === 0} onClick={() => goTo(idx - 1)}><ChevronLeft size={20} /></button>
         <span aria-live="polite" data-car>{st.locked && idx === 0 ? 'The plan' : 'Route ' + (idx + 1) + ' of ' + cards.length}</span>
@@ -197,26 +229,26 @@ export function RoutePanel() {
       </div>
       <div className="car" ref={track} onScroll={onScroll}>
         {cards.map((p, k) => <div className="car-i" key={p.id} aria-hidden={k !== idx ? undefined : undefined}>
-          <ProposalCard p={p} focus={k === idx} locked={p.id === st.locked?.id} solo={solo} title={p.label || (p.by === PLANNER ? 'Our pick' : null)} meta={<RouteMeta p={p} />} onChange={() => change(p)}>
+          <ProposalCard p={p} focus={k === idx} locked={p.id === st.locked?.id} solo={solo} title={p === standing ? 'The plan now' : p.label || null} pickWord={p.by === PLANNER && p.id !== firstPick ? 'Another idea' : undefined} meta={<RouteMeta p={p} />} onChange={() => change(p)}>
             <RouteBody p={p} />
           </ProposalCard>
         </div>)}
       </div>
-      <Fold n={rest.length} label={st.locked ? (rest.length === 1 ? 'other route' : 'other routes') : 'more'}>
-        {rest.map(p => <ProposalCard key={p.id} p={p} solo={solo} title={p.label || null} meta={<RouteMeta p={p} />} onChange={() => change(p)}><RouteBody p={p} /></ProposalCard>)}
+      <Fold n={rest.length} label={reopened ? 'more options' : st.locked ? (rest.length === 1 ? 'other route' : 'other routes') : 'more'}>
+        {rest.map(p => <ProposalCard key={p.id} p={p} solo={solo} title={p.label || null} pickWord={p.by === PLANNER ? 'Another idea' : undefined} meta={<RouteMeta p={p} />} onChange={() => change(p)}><RouteBody p={p} /></ProposalCard>)}
       </Fold>
     </>}
     {anyPicks && <div className="byp mini">
       <button type="button" className="byp-sum" aria-expanded={people} onClick={() => setPeople(!people)}><span className="t6-k">By person</span><span>{s.pids.length > 1 ? 'Both: ' + ([...s.pickMap.values()].filter(e => s.pids.every(x => e.who.includes(x))).map(e => e.pick.name).join(', ') || 'nothing yet') : [...s.pickMap.values()].map(e => e.pick.name).join(', ')}</span><ChevronRight size={16} style={{ transform: people ? 'rotate(90deg)' : undefined }} aria-hidden /></button>
       {people && s.persons.map(p => <div key={p.id} className="byp-r"><span className="byp-n"><Face id={p.id} size="sm" />{p.id === me ? 'You' : s.nameOf(p.id)}</span><span className="byp-c">{Object.values(s.picksOf(p.id)).map(x => <span key={x.name} className="cchip ro">{x.name} <b>{x.nights}</b></span>)}</span></div>)}
     </div>}
-    {edit && <RouteEdit base={edit.base} parent={edit.parent} onClose={() => setEdit(null)} />}
+    {edit && <RouteEdit base={edit.base} parent={edit.parent} onClose={() => setEdit(null)} onSent={id => { sent.current = id }} />}
   </div>
 }
 
 /* ---------------------------------------------------------------- the edit sheet */
 const draftKey = (s: Store) => 'v6.draft.' + (s.tripKey || '') + '.route'
-export function RouteEdit({ base, parent, onClose }: { base: Leg6[]; parent: string | null; onClose: () => void }) {
+export function RouteEdit({ base, parent, onClose, onSent }: { base: Leg6[]; parent: string | null; onClose: () => void; onSent?: (id: string) => void }) {
   const s = useStore()
   const box = useRef<HTMLDivElement>(null)
   useVisualHeight(box)
@@ -248,6 +280,7 @@ export function RouteEdit({ base, parent, onClose }: { base: Leg6[]; parent: str
     const id = await s.propose('route', { legs }, { parent, ...(note.trim() ? { note: note.trim() } : {}) })
     if (!id) return
     try { localStorage.removeItem(draftKey(s)) } catch { /* fine */ }
+    onSent?.(id)
     onClose()
   }
   /* Drag a row by its handle. Arrow keys on the handle move it too. */

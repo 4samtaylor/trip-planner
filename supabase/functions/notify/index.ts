@@ -35,7 +35,7 @@ const env = (k: string) => { const v = Deno.env.get(k); if (!v) throw new Error(
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v)
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 const plural = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many)
-const NOISE = /^(seen|config|people|reactions)\//
+const NOISE = /^(seen|config|people|reactions|meta|cache)\//
 
 /* What one row is, in a couple of words. Mirrors src/lib/activity.ts, kept short on purpose. */
 function kindOf(r: Row): { kind: string; city?: string; name?: string } | null {
@@ -62,19 +62,49 @@ function kindOf(r: Row): { kind: string; city?: string; name?: string } | null {
   if (col === 'flights') return r.op === 'create' ? { kind: 'flight' } : null
   if (col === 'bookings') return a?.status === 'booked' && b?.status !== 'booked' ? (r.path.startsWith('bookings/lodging-') ? { kind: 'hotel' } : { kind: 'booked' }) : null
   if (col === 'trip') return a && b && (!same(a.start, b.start) || !same(a.end, b.end)) ? { kind: 'dates' } : null
+  if (col === 'decisions' && a && isObj(a.lock) && a.lock.prop) {
+    if (a.lock.method === 'migrated' || (isObj(b?.lock) && b!.lock.prop === a.lock.prop)) return null
+    return { kind: 'lock', name: thingOf(r.path.slice(10), null, a.a), a: String(a.a || '') } as any
+  }
+  if (col === 'decisions' && a && ('lock' in a || (b && 'lock' in b))) return null
   if (col === 'decisions') return r.op === 'create' ? { kind: 'question', name: String(a?.q || '') } : a?.a && a.a !== b?.a ? { kind: 'decided' } : { kind: 'answer' }
   if (col === 'comments') return r.op === 'create' ? { kind: 'comment', name: String(a?.text || '') } : null
+  /* Chat: a message is a change. A poll posted in chat is a question doc plus a message pointing at it. */
+  if (col === 'chat') return r.op === 'create' && a && (a.text || a.poll) ? { kind: 'chat', name: String(a.text || '') } : null
   if (col === 'checklist') return r.op === 'create' ? { kind: 'todo' } : a?.done && !b?.done ? { kind: 'ticked' } : null
   if (col === 'expenses') return r.op === 'create' ? { kind: 'cost' } : null
   /* v6: proposals, I'm in, locks, picks and nudges. */
   if (col === 'props') {
-    if (r.path.startsWith('props/m-') || a?.by === 'planner') return a && b && !b.in?.[by] && a.in?.[by] ? { kind: 'in', name: String(a.dec || '') } : null
-    if (r.op === 'create' && a?.by === by) return { kind: 'prop', name: String(a.dec || '') }
-    return a && b && !b.in?.[by] && a.in?.[by] ? { kind: 'in', name: String(a.dec || '') } : null
+    if (!a || typeof a.dec !== 'string') return null
+    const tapped = !!(b && !b.in?.[by] && a.in?.[by])
+    if (r.op === 'create' && a.by === by && !r.path.startsWith('props/m-')) return { kind: 'prop', name: a.dec }
+    return tapped ? { kind: 'in', name: a.dec, thing: thingOf(a.dec, a.payload) } as any : null
   }
-  if (col === 'picks') return { kind: 'picks' }
+  if (col === 'picks') {
+    if (r.path.slice(6) !== by) return null
+    const bc = isObj(b?.cities) ? b!.cities : {}, ac = isObj(a?.cities) ? a!.cities : {}
+    const added = Object.keys(ac).filter(k => isObj(ac[k]) && !ac[k].mig && !isObj(bc[k])).map(k => String(ac[k].name || '')).filter(Boolean)
+    return added.length ? { kind: 'picks', names: added } as any : null
+  }
   if (col === 'nudges') return { kind: 'nudge', name: String(a?.dec || ''), to: Array.isArray(a?.to) ? a.to : [] } as any
   return null
+}
+/* What a card or a lock is about, in a few words: "the route", "Apr 6–16", "Hotel Gracery". */
+function thingOf(dec: string, pay: any, answer?: string): string {
+  if (dec === 'route') return 'the route'
+  if (dec === 'airports') return 'the airports'
+  if (dec === 'dates') return answer || (pay?.start && pay?.end ? 'the dates' : 'the dates')
+  if (dec === 'when') return answer || 'when to go'
+  if (dec.startsWith('area:') || dec.startsWith('stay:')) return answer || String(pay?.name || (dec.startsWith('area:') ? 'an area' : 'a place to stay'))
+  return answer || 'a plan'
+}
+/* Who a row is from. A lock row may be written by any client; it belongs to the person whose tap completed it. */
+const whoOf = (r: Row): string => { const l = isObj(r.after) && isObj(r.after.lock) ? r.after.lock : null; return r.path.startsWith('decisions/') && l && (l.completedBy || l.by) ? String(l.completedBy || l.by) : r.by || '' }
+/* A lock changes the plan in a few more writes (stops, trip, bookings) by the same person. Those are the lock. */
+function foldLocks(rows: Row[]): Row[] {
+  const locks = rows.filter(r => (kindOf(r) as any)?.kind === 'lock').map(r => ({ by: whoOf(r), at: new Date(r.at).getTime() }))
+  if (!locks.length) return rows
+  return rows.filter(r => !/^(stops|trip|bookings)\//.test(r.path) || !locks.some(l => l.by === r.by && Math.abs(new Date(r.at).getTime() - l.at) <= 90_000))
 }
 const DEC_WORD = (dec: string) => (dec === 'when' ? 'when to go' : dec === 'dates' ? 'dates' : dec === 'route' ? 'a route' : dec === 'airports' ? 'airports' : dec.startsWith('area:') ? 'where to stay' : dec.startsWith('stay:') ? 'a place to stay' : 'something')
 const STEP_OF = (dec: string) => (dec === 'when' || dec === 'dates' ? 'when' : dec === 'route' ? 'route' : dec === 'airports' ? 'flights' : 'stays')
@@ -83,9 +113,10 @@ function oneDecision(rows: Row[], person: string, names: Map<string, string>): {
   for (const r of rows.slice().reverse()) {
     const k = kindOf(r) as any
     if (!k) continue
-    const who = names.get(r.by || '') || 'Your friend'
+    const who = names.get(whoOf(r)) || 'Your friend'
     if (k.kind === 'nudge' && k.to.includes(person)) return { body: who + ' is waiting on you for ' + DEC_WORD(k.name) + '. In, or change it?', hash: 'd/' + STEP_OF(k.name) }
     if (k.kind === 'prop') return { body: who + ' suggested ' + DEC_WORD(k.name) + '. In, or change it?', hash: 'd/' + STEP_OF(k.name) }
+    if (k.kind === 'lock') return { body: who + ' locked in ' + k.name + '.', hash: 'd/' + STEP_OF(r.path.slice(10)) }
   }
   return null
 }
@@ -95,6 +126,7 @@ function phrases(rows: Row[]): { n: number; parts: string[] } {
   const cities: Record<string, number> = {}
   let stay = '', spot = ''
   let n = 0
+  const props: string[] = [], ins: [string, string][] = [], locks: string[] = [], lockedDecs: string[] = [], picked: string[] = []
   for (const r of rows) {
     const k = kindOf(r)
     if (!k) continue
@@ -102,8 +134,20 @@ function phrases(rows: Row[]): { n: number; parts: string[] } {
     c[k.kind] = (c[k.kind] || 0) + 1
     if (k.kind === 'spot') { if (k.city) cities[k.city] = (cities[k.city] || 0) + 1; spot = k.name || spot }
     if (k.kind === 'stay' && k.name) stay = k.name
+    const kk = k as any
+    if (k.kind === 'prop') props.push(DEC_WORD(k.name || ''))
+    if (k.kind === 'in' && !ins.some(x => x[1] === kk.thing)) ins.push([k.name || '', kk.thing])
+    if (k.kind === 'lock') { lockedDecs.push(r.path.slice(10)); if (!locks.includes(k.name || '')) locks.push(k.name || '') }
+    if (k.kind === 'picks') for (const x of kk.names) if (!picked.includes(x)) picked.push(x)
   }
+  const list = (xs: string[]) => (xs.length <= 2 ? xs.join(' and ') : xs.slice(0, 2).join(', ') + ' and ' + plural(xs.length - 2, 'more', 'more'))
   const parts: string[] = []
+  if (locks.length) parts.push('locked in ' + list(locks))
+  if (props.length) parts.push('suggested ' + list([...new Set(props)]))
+  /* Getting in on something that then locked is the lock. */
+  const inOn = ins.filter(x => !lockedDecs.includes(x[0])).map(x => x[1])
+  if (inOn.length) parts.push('is in on ' + list(inOn))
+  if (picked.length) parts.push('picked ' + list(picked))
   const topCity = Object.entries(cities).sort((x, y) => y[1] - x[1])[0]
   if (c.hotel || (c.stay && stay)) parts.push(c.hotel ? 'booked a hotel' : 'picked ' + stay)
   if (c.flight) parts.push('booked ' + (c.flight === 1 ? 'a flight' : plural(c.flight, 'flight')))
@@ -116,12 +160,10 @@ function phrases(rows: Row[]): { n: number; parts: string[] } {
   if (c.vote) parts.push('voted on ' + plural(c.vote, 'spot'))
   if (c.question) parts.push('asked a question')
   if (c.decided || c.answer) parts.push('answered a question')
+  if (c.chat) parts.push(c.chat === 1 ? 'sent a message' : 'sent ' + plural(c.chat, 'message'))
   if (c.comment) parts.push('left ' + (c.comment === 1 ? 'a comment' : plural(c.comment, 'comment')))
   if (c.todo || c.ticked) parts.push('updated the to-do list')
   if (c.cost) parts.push('logged a shared cost')
-  if (c.prop) parts.push('suggested ' + plural(c.prop, 'change'))
-  if (c.in) parts.push('got in on ' + plural(c.in, 'plan'))
-  if (c.picks) parts.push('picked places on the map')
   if (!parts.length && n) parts.push('made some changes')
   return { n, parts }
 }
@@ -166,11 +208,11 @@ Deno.serve(async req => {
 
       for (const s of subs as Sub[]) {
         const from = s.last_sent && new Date(s.last_sent) > new Date(since) ? new Date(s.last_sent) : new Date(since)
-        const mine = rows.filter(r => r.by !== s.person && new Date(r.at) > from && !(r.path.startsWith('nudges/') && !(Array.isArray(r.after?.to) && r.after.to.includes(s.person))))
+        const mine = foldLocks(rows).filter(r => whoOf(r) !== s.person && new Date(r.at) > from && !(r.path.startsWith('nudges/') && !(Array.isArray(r.after?.to) && r.after.to.includes(s.person))))
         if (!mine.length) continue
         const newest = mine[mine.length - 1].at
         const { n, parts } = phrases(mine)
-        const mentionNow = mine.some(r => r.path.startsWith('comments/') && r.op === 'create' && Array.isArray(r.after?.mentions) && r.after.mentions.includes(s.person))
+        const mentionNow = mine.some(r => (r.path.startsWith('comments/') || r.path.startsWith('chat/')) && r.op === 'create' && Array.isArray(r.after?.mentions) && r.after.mentions.includes(s.person))
         /* Quiet rules: wait until the other person has paused for QUIET_MIN, and at most one digest per GAP_MIN, unless someone @mentioned you. */
         const nowMs = Date.now()
         if (n && !mentionNow) {
@@ -178,14 +220,17 @@ Deno.serve(async req => {
           if (s.last_sent && nowMs - new Date(s.last_sent).getTime() < GAP_MIN * 60_000) continue
         }
         if (!n) { await db.from(T.subs).update({ last_sent: newest }).eq(T.trip, trip).eq('endpoint', s.endpoint); continue }
-        const who = [...new Set(mine.map(r => r.by!))]
+        const who = [...new Set(mine.filter(r => kindOf(r)).map(whoOf))]
         const name = who.length === 1 ? names.get(who[0]) || 'Your friend' : plural(who.length, 'person', 'people')
         /* An @mention is the one thing worth saying first. */
-        const mention = mine.find(r => r.path.startsWith('comments/') && r.op === 'create' && Array.isArray(r.after?.mentions) && r.after.mentions.includes(s.person))
+        const mention = mine.find(r => (r.path.startsWith('comments/') || r.path.startsWith('chat/')) && r.op === 'create' && Array.isArray(r.after?.mentions) && r.after.mentions.includes(s.person))
         const title = mention ? (names.get(mention.by!) || 'Your friend') + ' mentioned you' : tripName
         const one = mention ? null : oneDecision(mine, s.person, names)
+        /* Only chat from one person: show the message itself. */
+        const kinds = mine.filter(r => kindOf(r)), chats = kinds.filter(r => r.path.startsWith('chat/'))
         const body = mention ? String(mention.after?.text || '').slice(0, 160)
           : one ? one.body
+          : chats.length && chats.length === kinds.length && who.length === 1 ? name + ': ' + String(chats[chats.length - 1].after?.text || 'posted a poll').slice(0, 140) + (chats.length > 1 ? ' (+' + (chats.length - 1) + ' more)' : '')
           : n === 1 ? name + ' ' + parts[0] + '.'
           : name + ' made ' + plural(n, 'change') + ' to ' + tripName + ': ' + parts.slice(0, 3).join(', ') + '.'
         const open = typeof s.sub?.open === 'string' ? s.sub.open : ''

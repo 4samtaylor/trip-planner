@@ -1,7 +1,9 @@
-import { CalendarRange, ChevronDown, CloudOff, Copy, Map as MapIcon, Plus, Settings, Share2, Wallet } from 'lucide-react'
+import { CalendarRange, ChevronDown, CloudOff, Copy, Map as MapIcon, MessageCircle, Plus, Settings, Share2, Wallet } from 'lucide-react'
+import Chat from './views/Chat'
 import { StoreProvider, useStore, useTripStore } from './store'
 import { Toasts } from './components/bits'
 import LiveMap, { SceneProvider } from './components/LiveMap'
+import { SpotSheet } from './components/SpotBits'
 import { Capture, CheckSheet, FlightSheet, IdeasSheet, PackSheet, SettingsSheet, Sheet } from './components/Sheets'
 import { Denied, Unreachable } from './components/Gate'
 import { Landing, TripsSheet } from './components/Trips'
@@ -27,7 +29,8 @@ function Skeleton() {
     <p className="sr gate-wait">Opening your trip…</p>
   </div>
 }
-const TABS: { id: TabId; label: string; icon: typeof MapIcon }[] = [{ id: 'home', label: 'Trip', icon: MapIcon }, { id: 'days', label: 'Days', icon: CalendarRange }, { id: 'wallet', label: 'Wallet', icon: Wallet }]
+/* Trip · Days · (+) · Wallet · Chat: two either side of the + (the + sits in the middle column, see v6.css). */
+const TABS: { id: TabId; label: string; icon: typeof MapIcon }[] = [{ id: 'home', label: 'Trip', icon: MapIcon }, { id: 'days', label: 'Days', icon: CalendarRange }, { id: 'wallet', label: 'Wallet', icon: Wallet }, { id: 'chat', label: 'Chat', icon: MessageCircle }]
 
 /* Who's on this trip, and the one way to bring someone in. */
 function PeopleSheet() {
@@ -59,7 +62,7 @@ export default function App() {
   if (s.wizardOpen) return <StoreProvider value={s}><SceneProvider><Start /><Celebrate /></SceneProvider></StoreProvider>
 
   const open = (t: TabId) => {
-    const to: View = t === 'home' ? { name: 'home' } : t === 'wallet' ? { name: 'wallet' } : { name: 'days', id: '' }
+    const to: View = t === 'home' ? { name: 'home' } : t === 'wallet' ? { name: 'wallet' } : t === 'chat' ? { name: 'chat' } : { name: 'days', id: '' }
     if (t === tab) { try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { /* fine */ } return }
     withTransition(() => s.go(to))
   }
@@ -72,7 +75,7 @@ export default function App() {
 
   return <StoreProvider value={s}><SceneProvider>
     <div className="app v6">
-      <nav className="tabbar" aria-label="Main" style={{ ['--i' as any]: idx, ['--c' as any]: idx === 0 ? 0 : idx + 1 }}>
+      <nav className="tabbar" aria-label="Main" style={{ ['--i' as any]: idx, ['--c' as any]: idx < 2 ? idx : idx + 1 }}>
         <span className="tab-ind" aria-hidden />
         {TABS.map((t, i) => <a key={t.id} href={'#' + (t.id === 'home' ? 'home' : t.id)} className={'tab t' + i + (tab === t.id ? ' on' : '')} aria-current={tab === t.id ? 'page' : undefined} onClick={e => { e.preventDefault(); open(t.id) }}>
           <span className="tab-ic"><t.icon size={22} aria-hidden />{badge(t.id)}</span><span className="tab-l">{t.label}</span>
@@ -103,6 +106,7 @@ export default function App() {
             {s.offline && <div className="banner">You’re offline. This is the last copy saved on this device, and changes won’t save until you’re back. <button type="button" className="link" onClick={() => s.retry()}>Try again</button></div>}
             {tab === 'home' && <Trip />}
             {tab === 'wallet' && <Book />}
+            {tab === 'chat' && <Chat />}
             {tab === 'days' && (s.stops.length ? <>
               <LiveMap />
               <DaysView id={daysId} day={v.name === 'days' ? v.day : undefined} />
@@ -120,6 +124,7 @@ export default function App() {
     {s.sheet === 'people' && <PeopleSheet />}
     {s.ideasFor && <IdeasSheet />}
     {s.capture && <Capture />}
+    {s.spotSheet && <SpotSheet />}
     {s.flightForm && <FlightSheet />}
     {s.deck && <DeckSheet />}
     {s.viewer && <CatchUp />}

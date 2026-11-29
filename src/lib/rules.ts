@@ -150,9 +150,9 @@ function ruleDate(r: Rule, base: Date | null): { date: Date | null; inst: Date |
   return { date, inst: r.jst ? jstInstant(date, r.jst[0], r.jst[1]) : null }
 }
 
-function describe(kind: BookRow['kind'], date: Date | null, inst: Date | null, booked: boolean, hasStart: boolean): Pick<BookRow, 'dateLabel' | 'timeLabel' | 'countdown' | 'tone' | 'days'> {
+function describe(kind: BookRow['kind'], date: Date | null, inst: Date | null, booked: boolean, _hasStart: boolean): Pick<BookRow, 'dateLabel' | 'timeLabel' | 'countdown' | 'tone' | 'days'> {
   if (!date) {
-    return { dateLabel: kind === 'none' ? 'No deadline' : hasStart ? '' : 'Set your dates to see when to book', timeLabel: '', countdown: booked ? 'Booked' : '', tone: booked ? 'done' : 'none', days: null }
+    return { dateLabel: kind === 'none' ? 'No deadline' : '', timeLabel: '', countdown: booked ? 'Booked' : '', tone: booked ? 'done' : 'none', days: null }
   }
   /* A release time is an instant. Count days to the viewer's own calendar date for it, and lead with their clock. */
   const loc = inst ? localOf(inst) : null

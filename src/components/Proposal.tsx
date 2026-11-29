@@ -18,8 +18,8 @@ export function Face({ id, dashed, size }: { id?: string | null; dashed?: boolea
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + 'm' : m < 60 * 24 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd' }
 const dayText = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
-export default function ProposalCard({ p, title, children, meta, onChange, locked, solo, className, focus }: {
-  p: Prop; title?: ReactNode; children: ReactNode; meta?: ReactNode; onChange?: () => void; locked?: boolean; solo?: boolean; className?: string; focus?: boolean
+export default function ProposalCard({ p, title, children, meta, onChange, locked, solo, className, focus, pickWord = 'Our pick', inChat }: {
+  p: Prop; pickWord?: string; inChat?: boolean; title?: ReactNode; children: ReactNode; meta?: ReactNode; onChange?: () => void; locked?: boolean; solo?: boolean; className?: string; focus?: boolean
 }) {
   const s = useStore()
   const [talk, setTalk] = useState(false)
@@ -43,16 +43,17 @@ export default function ProposalCard({ p, title, children, meta, onChange, locke
     : solo ? (planner ? 'Tap I’m in to make it the plan' : 'Your plan')
     : !ins.length ? 'Nobody in yet' : inCount(p, people) + ' of ' + people.length + ' in · waiting on ' + who(waiting)
   const longPress = { onPointerDown: () => { clearTimeout(press.current); press.current = setTimeout(() => setTaps(true), 520) }, onPointerUp: () => clearTimeout(press.current), onPointerLeave: () => clearTimeout(press.current), onPointerCancel: () => clearTimeout(press.current) }
-  return <article className={'pcard' + (planner ? ' planner' : '') + (locked ? ' locked' : '') + (mine ? ' in' : '') + (s.justLocked === p.id ? ' flip' : '') + (focus ? ' focus' : '') + (className ? ' ' + className : '')} data-prop={p.id} data-dec={p.dec} style={{ ['--pc' as any]: s.colorOf(p.by) }} aria-label={(planner ? 'Our pick' : s.who(p.by) + ' suggests') + (locked ? ', locked in' : '')}>
+  return <article className={'pcard' + (planner ? ' planner' : '') + (locked ? ' locked' : '') + (mine ? ' in' : '') + (s.justLocked === p.id ? ' flip' : '') + (focus ? ' focus' : '') + (className ? ' ' + className : '')} data-prop={p.id} data-dec={p.dec} style={{ ['--pc' as any]: s.colorOf(p.by) }} aria-label={(planner ? pickWord : s.who(p.by) + ' suggests') + (locked ? ', locked in' : '')}>
     <header className="pc-h">
-      {locked ? <span className="pc-lock"><LockIcon size={13} aria-hidden />Locked in</span> : planner ? <span className="pc-pick"><Sparkles size={13} aria-hidden />Our pick</span> : <span className="pc-by"><Face id={p.by} size="sm" /><b>{p.by === me ? 'You suggest' : s.nameOf(p.by) + ' suggests'}</b></span>}
-      {!locked && !planner && <span className="pc-age">{ago(p.at)}</span>}
+      {locked ? <span className="pc-lock"><LockIcon size={13} aria-hidden />Locked in</span> : planner ? <span className="pc-pick"><Sparkles size={13} aria-hidden />{pickWord}</span> : <span className="pc-by"><Face id={p.by} size="sm" /><b>{p.by === me ? 'You suggest' : s.nameOf(p.by) + ' suggests'}</b></span>}
+      {!locked && !planner && p.at > 1e11 && <span className="pc-age">{ago(p.at)}</span>}
       {parent && !locked && <span className="pc-vs">vs {parent.by === PLANNER ? 'our pick' : parent.by === me ? 'yours' : s.nameOf(parent.by) + '’s'}</span>}
     </header>
     {title && <h4 className="pc-t">{title}</h4>}
     <div className="pc-body" onDoubleClick={() => { if (!locked && !mine && s.canEdit) tap() }} {...longPress}>{children}</div>
     {meta && <div className="pc-meta">{meta}</div>}
     {p.note && <p className={'pc-note' + (planner ? ' why' : '')}>{planner ? p.note : '“' + p.note + '”'}</p>}
+    {!locked && Array.isArray(p.liked) && p.liked.length > 0 && <p className="pc-liked" data-liked>{who(p.liked.filter(x => typeof x === 'string')).replace(/^you/, 'You')} liked this before</p>}
     {taps && <div className="pc-taps"><Tapbacks target={'prop:' + p.id} open label="this card" /><button type="button" className="link" onClick={() => setTaps(false)}>Done</button></div>}
     {!taps && s.reactions['prop:' + p.id] && <Tapbacks target={'prop:' + p.id} label="this card" />}
     <div className="pc-who">
@@ -66,10 +67,8 @@ export default function ProposalCard({ p, title, children, meta, onChange, locke
         : <button type="button" className="btn pc-in pri" disabled={!s.canEdit} onClick={tap}>{solo && !planner ? 'Make it the plan' : 'I’m in'}</button>)}
       {callable && <button type="button" className="btn pri" onClick={() => void s.lockProp(p, 'called')}>Call it</button>}
       {onChange && <button type="button" className="btn pc-change" disabled={!s.canEdit} onClick={onChange}><Pencil size={15} aria-hidden />Change it</button>}
-      <button type="button" className={'btn pc-talk' + (talk ? ' on' : '')} aria-expanded={talk} aria-label={comments ? comments + (comments === 1 ? ' comment' : ' comments') : 'Comment'} onClick={() => setTalk(!talk)}><MessageCircle size={16} aria-hidden />{comments > 0 && <b>{comments}</b>}</button>
+      <button type="button" className={'btn pc-talk' + (talk ? ' on' : '')} aria-expanded={talk} aria-label={comments ? comments + (comments === 1 ? ' comment' : ' comments') : 'Comment'} onClick={() => { if (inChat) setTalk(!talk); else s.openChatAt(p.id) }}><MessageCircle size={16} aria-hidden />{comments > 0 && <b>{comments}</b>}</button>
     </div>
-    {locked && !migrated && <p className="pc-reopen"><button type="button" className="link" disabled={!s.canEdit} onClick={() => s.reopen(p.dec)}>Reopen</button><span>The plan stays as it is until something new is locked in.</span></p>}
-    {locked && migrated && <p className="pc-reopen"><button type="button" className="link" disabled={!s.canEdit} onClick={() => s.reopen(p.dec)}>Reopen</button></p>}
     {talk && <Thread target={'prop:' + p.id} startOpen />}
   </article>
 }

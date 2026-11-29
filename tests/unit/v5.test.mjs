@@ -299,3 +299,23 @@ test('a clean copy also resets Must-do', () => {
   assert.equal(c['places/a'].status, 'Idea'); assert.equal(c['places/b'].status, 'Skip')
   assert.equal(copyDocs({ 'places/a': { name: 'A', status: 'Must-do' } }, { keep: true, me: 'sam', name: 'x' })['places/a'].status, 'Must-do')
 })
+
+test('v6: a lock and the stop writes it made are one "locked in the route" line, credited to whoever completed it', () => {
+  const lock = { prop: 'p1', at: T0, by: 'alex', completedBy: 'alex', method: 'all' }
+  const rows = [
+    /* Sam's client happened to write the lock row; Alex's tap completed it. */
+    row('decisions/route', 'create', null, { a: 'Tokyo 3 → Kyoto 3', lock }, 0, 'sam'),
+    row('stops/kyoto', 'update', { city: 'Kyoto', nights: 2 }, { city: 'Kyoto', nights: 3 }, 0.2, 'alex'),
+    row('stops/nara', 'create', null, { city: 'Nara', nights: 1 }, 0.3, 'alex'),
+    row('stops/hakone', 'delete', { city: 'Hakone', nights: 2 }, null, 0.4, 'alex'),
+    row('trip/main', 'update', { guide: {} }, { guide: { route: 'done' } }, 0.5, 'alex'),
+  ]
+  const cards = buildCards(rows, ctx)
+  assert.equal(cards.length, 1, cards.map(c => c.title).join(' | '))
+  assert.equal(cards[0].by, 'alex')
+  assert.match(cards[0].title, /^locked in the route/)
+  /* My own tap: nothing to tell me, even when another client wrote the row. */
+  assert.equal(buildCards([row('decisions/route', 'create', null, { a: 'x', lock: { ...lock, by: 'sam', completedBy: 'sam' } }, 0, 'alex')], ctx).length, 0)
+  /* A stop change well after the lock is news again. */
+  assert.equal(buildCards([...rows, row('stops/kyoto', 'update', { city: 'Kyoto', nights: 3 }, { city: 'Kyoto', nights: 4 }, 20, 'alex')], ctx).length, 2)
+})

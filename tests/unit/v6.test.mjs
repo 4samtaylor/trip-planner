@@ -172,14 +172,44 @@ test('migration with exact dates, a flight plan, a stay and a hotel shortlist', 
   Object.assign(docs['trip/main'], { start: '2027-04-06', end: '2027-04-16', length: 'dates', flightPlan: [{ from: 'SFO', to: 'HND', date: '2027-04-06' }, { from: 'KIX', to: 'SFO', date: '2027-04-16' }] })
   docs['stops/tokyo'].stay = { name: 'Hotel Gracery Shinjuku', price: 640, placeId: 'abc' }
   docs['stops/osaka'].shortlist = { 'ChIJ_x1': { name: 'Cross Hotel', rating: 4.4, by: SAM, votes: { [SAM]: 'yes', u_alex: 'pass' } } }
+  docs['trip/main'].updatedAt = 1.8e12; docs['stops/tokyo'].updatedAt = 1.81e12
   const plan = D.migratePlan(docs, ctx)
   const get = p => plan.find(w => w.path === p)
   assert.equal(get('decisions/dates').data.a, 'Apr 6–16')
   assert.equal(get('decisions/when').data.a, 'Early April · 10 nights')
   assert.equal(get('decisions/airports').data.a, 'HND / KIX')
   assert.equal(get('decisions/stay:tokyo').data.a, 'Hotel Gracery Shinjuku')
-  assert.deepEqual(get('props/m-stay-osaka-ChIJ_x1').data.in, { [SAM]: 1000 > 0 ? get('props/m-stay-osaka-ChIJ_x1').data.at : 0 }, 'yes votes become in-marks, a pass does not')
+  assert.deepEqual(get('props/m-stay-osaka-ChIJ_x1').data.in, {}, 'yes votes are not taps')
+  assert.deepEqual(get('props/m-stay-osaka-ChIJ_x1').data.liked, [SAM], 'yes votes become likes, a pass does not')
   assert.ok(!plan.some(w => w.path === 'trip/main' && 'nights' in w.data), 'exact dates: the nights come from the dates')
+  assert.ok(plan.filter(w => w.path.startsWith('decisions/') && w.data.lock).every(w => w.data.lock.at > 1e11 && w.data.at === w.data.lock.at), 'migrated locks carry a real time')
+  assert.equal(get('decisions/stay:tokyo').data.lock.at, 1.81e12, 'the time the stop was last changed')
+  assert.equal(get('decisions/dates').data.lock.at, 1.8e12)
+})
+
+test('migration: a hotel shortlist both people voted yes on stays an open card', () => {
+  const docs = JSON.parse(JSON.stringify(SEED))
+  docs['people/u_alex'] = { name: 'Alex' }
+  const people = Object.keys(docs).filter(k => k.startsWith('people/')).map(k => k.slice(7)).sort()
+  assert.ok(people.length >= 2)
+  delete docs['stops/osaka'].stay
+  docs['stops/osaka'].shortlist = { 'ChIJ_both': { name: 'Both Liked Inn', rating: 4.6, by: SAM, votes: Object.fromEntries(people.map(id => [id, 'yes'])) } }
+  const plan = D.migratePlan(docs, ctx)
+  const card = plan.find(w => w.path === 'props/m-stay-osaka-ChIJ_both')
+  assert.ok(card, 'the shortlist comes over as a card')
+  assert.deepEqual(card.data.in, {}, 'nobody is in yet')
+  assert.deepEqual(card.data.liked, people)
+  assert.ok(!plan.some(w => w.path === 'decisions/stay:osaka'), 'no lock on the stay')
+  assert.ok(!plan.some(w => w.path.startsWith('stops/')), 'no stop is written')
+  const props = plan.filter(w => w.path.startsWith('props/')).map(w => ({ id: w.path.slice(6), ...w.data }))
+  const decisions = plan.filter(w => w.path.startsWith('decisions/')).map(w => ({ id: w.path.slice(10), ...w.data }))
+  assert.deepEqual(D.readyToLock(props, decisions, people).map(p => p.id), [], 'nothing auto-locks')
+  const st = D.decState('stay:osaka', props, decisions, people[0])
+  assert.ok(!st.locked && st.open.some(p => p.id === 'm-stay-osaka-ChIJ_both'), 'an open card')
+  /* A trip migrated before this fix: old votes sit in "in" at the card's own time. Still not a lock. */
+  const old = { ...props.find(p => p.id === 'm-stay-osaka-ChIJ_both'), in: Object.fromEntries(people.map(id => [id, card.data.at])) }
+  assert.deepEqual(D.readyToLock([old], decisions, people), [], 'old carried-over marks do not lock either')
+  assert.equal(D.readyToLock([{ ...old, in: { ...old.in, [people[0]]: card.data.at + 5 } }], decisions, people).length, 1, 'a real tap still locks it')
 })
 
 test('review: every client writes the same lock row for a card everyone is in on', () => {
